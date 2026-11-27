@@ -55,6 +55,10 @@ El inicio de sesión (`POST /api/auth/login`) busca la cuenta activa (`cuenta_ac
 | `POST /api/armas`, `PUT /api/armas/:id`, `DELETE /api/armas/:id` | Requiere `Bearer <token>` | Administrador General o Administrador | Creación, edición y eliminación de armas. |
 | `POST /api/paises`, `PUT /api/paises/:id`, `DELETE /api/paises/:id` | Requiere `Bearer <token>` | Administrador General o Administrador | Creación, edición y eliminación de países o facciones. |
 | `POST /api/conflictos`, `PUT /api/conflictos/:id`, `DELETE /api/conflictos/:id` | Requiere `Bearer <token>` | Administrador General o Administrador | Creación, edición y eliminación de conflictos. |
+| `GET /api/usuarios` | Requiere `Bearer <token>` | Administrador General | Lista las cuentas (`id`, `nombre`, `email`, `rol`, `cuenta_activa`, `ultimo_acceso`, `creado_en`) sin `password_hash`. |
+| `POST /api/usuarios` | Requiere `Bearer <token>` | Administrador General | Crea una cuenta de administrador (rol Administrador General o Administrador). |
+| `PATCH /api/usuarios/:id` | Requiere `Bearer <token>` | Administrador General | Activa o desactiva la cuenta (`cuenta_activa`) o cambia su rol. Uso de emergencia solo por la API; el panel solo lo usa para ascender a Administrador. |
+| `DELETE /api/usuarios/:id` | Requiere `Bearer <token>` | Administrador General | Elimina una cuenta. Uso de emergencia solo por la API. |
 
 Ejemplo de inicio de sesión en PowerShell:
 
@@ -101,6 +105,7 @@ Ejemplo de respuesta (`{ success, data: { token, email, nombre, rol, expiresAt }
 - El logout no invalida el token en el servidor: sigue siendo válido hasta que vence (30 minutos) y el frontend lo descarta de la memoria al cerrar sesión.
 - El límite de 5 intentos por IP cada 15 minutos cuenta todos los intentos, vive en memoria, se reinicia al reiniciar el backend (se desactiva con `NODE_ENV=test`) y en Vercel no se comparte entre instancias.
 - La recuperación de contraseña sigue siendo una simulación: valida el formato del correo y muestra una confirmación, pero no guarda una solicitud, no genera tokens de recuperación, no envía correos y no cambia contraseñas.
+- Cambiar la contraseña con la sesión iniciada todavía no está implementado; se hará junto con la recuperación de contraseña por correo usando Brevo.
 
 ## Cuentas y roles
 
@@ -117,6 +122,71 @@ El registro público (`POST /api/auth/registro`, con `nombre`, `email` y `passwo
 Solo el Administrador General puede ascender una cuenta a Administrador, con `PATCH /api/usuarios/:id` y el body `{"rol":"Administrador"}`. Con `{"rol":"Usuario"}` se le quita ese rol.
 
 En el panel, la pestaña **Soldados** (visible solo para el Administrador General y con conexión a la API) lista las cuentas con nombres de rango: Soldado (Usuario), Oficial del Consejo (Administrador) y General (Administrador General). Permite buscar por nombre o correo y ascender a un Usuario activo a Administrador, previa confirmación. La API aplica el nuevo rol de inmediato; la persona ascendida verá el panel la próxima vez que inicie sesión. Desactivar, bajar de rol y eliminar cuentas existen solo en la API (`PATCH` y `DELETE /api/usuarios/:id`) como medida de emergencia y no se muestran en la página.
+
+### Tablas en PostgreSQL
+
+Las tablas se crean con `database/schema.sql` (ver [Usar Neon (PostgreSQL)](#usar-neon-postgresql)).
+
+**`roles`** (el schema inserta `Administrador General`, `Administrador` y `Usuario`):
+
+| Columna | Tipo | Para qué sirve |
+| --- | --- | --- |
+| `id` | `SERIAL PRIMARY KEY` | Identificador del rol. |
+| `nombre` | `TEXT UNIQUE NOT NULL` | Nombre del rol que revisa `requerirRol`. |
+
+**`usuarios`:**
+
+| Columna | Tipo | Para qué sirve |
+| --- | --- | --- |
+| `id` | `SERIAL PRIMARY KEY` | Identificador de la cuenta; es el `sub` del JWT y el `:id` de `/api/usuarios/:id`. |
+| `nombre` | `TEXT NOT NULL DEFAULT 'Administrador'` | Nombre que se muestra en la página. |
+| `email` | `TEXT UNIQUE NOT NULL` | Correo para iniciar sesión; la API lo guarda sin espacios y en minúsculas. Un correo repetido responde `409`. |
+| `password_hash` | `TEXT NOT NULL` | Hash `scrypt` de la contraseña (ver [Reglas de contraseña](#reglas-de-contraseña)). |
+| `rol_id` | `INT NOT NULL REFERENCES roles(id)` | Rol de la cuenta. |
+| `cuenta_activa` | `BOOLEAN NOT NULL DEFAULT true` | Solo las cuentas activas pueden iniciar sesión y usar rutas protegidas. |
+| `ultimo_acceso` | `TIMESTAMPTZ` | Se actualiza en cada login y al registrarse. |
+| `creado_en` | `TIMESTAMPTZ DEFAULT now()` | Fecha de creación; la pestaña Soldados la muestra como «Alistado». |
+
+La tabla `favoritos` referencia `usuarios(id)` con `ON DELETE CASCADE`: al eliminar una cuenta, sus favoritos se borran automáticamente.
+
+### Reglas de contraseña
+
+Las mismas reglas se aplican en el seed, en el registro público y al crear una cuenta en `POST /api/usuarios`:
+- Debe tener entre **12 y 128 caracteres**.
+- No puede ser `admin123`, sin importar mayúsculas.
+- No puede contener la parte del correo antes de la @, sin importar mayúsculas.
+- El correo debe tener un formato válido y como máximo 254 caracteres.
+
+La contraseña nunca se guarda en texto plano: se guarda con `scrypt` en el formato `scrypt:<salt>:<hash>` (salt de 16 bytes y hash de 64 bytes, ambos en hexadecimal). Ni la contraseña ni el hash salen del servidor: no aparecen en las respuestas de la API, en el JWT ni en los mensajes del seed.
+
+### Recorrido de una cuenta
+
+1. El seed crea el primer Administrador General con `ADMIN_EMAIL` y `ADMIN_PASSWORD` (ver [Instalar y ejecutar desde otra copia](#instalar-y-ejecutar-desde-otra-copia) y [Ejecución del seed en producción](#ejecución-del-seed-en-producción)).
+2. Una persona se registra en la página (`POST /api/auth/registro`) y queda como Usuario (Soldado).
+3. El Administrador General la asciende desde la pestaña **Soldados** del panel.
+4. En su próximo inicio de sesión ve el panel y puede administrar el catálogo como Administrador (Oficial del Consejo).
+5. Desactivar, bajar de rol o eliminar una cuenta solo se hace por la API (`PATCH` y `DELETE /api/usuarios/:id`), como medida de emergencia.
+
+### Errores de /api/usuarios
+
+| Código | Caso | Mensaje exacto del código |
+| --- | --- | --- |
+| `400` | Nombre ausente o de menos de 2 o más de 100 caracteres (`POST`) | `El nombre debe tener entre 2 y 100 caracteres.` |
+| `400` | Correo o contraseña que no cumplen las [reglas](#reglas-de-contraseña) (`POST`) | `El correo no tiene un formato válido.`, `La contraseña debe tener entre 12 y 128 caracteres.`, `La contraseña no puede ser admin123.` o `La contraseña no puede contener la parte del correo antes de la @.` |
+| `400` | Rol distinto de Administrador General o Administrador (`POST`) | `El rol debe ser Administrador General o Administrador.` |
+| `400` | `:id` que no es un entero positivo (`PATCH` y `DELETE`) | `El identificador de la cuenta debe ser un entero positivo.` |
+| `400` | Body sin `cuenta_activa` ni `rol` (`PATCH`) | `Debes indicar cuenta_activa o rol para actualizar la cuenta.` |
+| `400` | `cuenta_activa` que no es booleano (`PATCH`) | `El campo cuenta_activa debe ser booleano.` |
+| `400` | Rol distinto de Administrador General, Administrador o Usuario (`PATCH`) | `El rol debe ser Administrador General, Administrador o Usuario.` |
+| `400` | Intento de modificar o eliminar la propia cuenta (`PATCH` y `DELETE`) | `No puedes desactivar, cambiar el rol ni eliminar tu propia cuenta.` |
+| `403` | Cuenta sin el rol Administrador General | `No tienes permiso para esta acción.` |
+| `404` | La cuenta no existe (`PATCH` y `DELETE`) | `Cuenta no encontrada.` |
+| `409` | Correo ya registrado (`POST`) | `Ya existe una cuenta con ese correo.` |
+| `409` | El cambio dejaría sin ningún Administrador General activo (`PATCH` y `DELETE`) | `Debe quedar al menos un Administrador General activo.` |
+| `503` | PostgreSQL falla durante la operación de cuentas, o falta el rol pedido en la tabla `roles` | `Servicio de cuentas no disponible temporalmente.` |
+| `503` | PostgreSQL no disponible o sin configurar (`NEON_URI`) al verificar la sesión, antes de llegar a la operación | `Servicio de autenticación no disponible temporalmente.` |
+
+Sin token, con un token vencido o con una cuenta desactivada, estas rutas responden `401` como el resto de las rutas protegidas (ver [Inicio de sesión con JWT](#inicio-de-sesión-con-jwt)).
 
 ## Instalar y ejecutar desde otra copia
 
