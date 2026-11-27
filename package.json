@@ -10,6 +10,7 @@
     "start": "node --env-file-if-exists=.env backend/app.js",
     "seed": "node --env-file-if-exists=.env backend/seed.js",
     "migrar:admin": "node --env-file-if-exists=.env backend/scripts/migrarAdmin.js",
+    "respaldo": "node --env-file-if-exists=.env backend/scripts/respaldo.js",
     "test": "node --test backend/tests/*.test.js"
   },
   "repository": {
