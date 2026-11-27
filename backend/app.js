@@ -7,6 +7,7 @@ const { crearLimitadorLogin } = require('./middleware/loginLimiter');
 const { requerirRol } = require('./middleware/requerirRol');
 const usuarios = require('./controllers/usuarioController');
 const registro = require('./controllers/registroController');
+const { firmarSubida } = require('./controllers/cloudinaryController');
 
 const app = express();
 const origenes = (process.env.FRONTEND_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173')
@@ -67,6 +68,7 @@ app.post('/api/auth/login', crearLimitadorLogin(), auth.login);
 app.post('/api/auth/registro', crearLimitadorLogin(), registro.registrar);
 app.post('/api/auth/logout', auth.autenticar, auth.logout);
 app.post('/api/auth/recuperar', auth.recuperar);
+app.post('/api/multimedia/firma', auth.autenticar, requerirRol('Administrador General', 'Administrador'), firmarSubida);
 app.get('/api/reportes/armas-por-pais', reportes.armasPorPais);
 
 app.get('/api/armas', armas.getArmas);

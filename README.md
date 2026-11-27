@@ -42,6 +42,14 @@ La API ofrece consultas individuales en `GET /api/paises/:id` y `GET /api/confli
 
 Las tipografías y las fotografías originales se sirven localmente desde `frontend/public/`. Las 18 fotografías de la ampliación se cargan desde Wikimedia Commons y requieren conexión a internet; no se descargaron porque la autorización de red no se completó. Los créditos de todas las fotos están en `frontend/public/images/CREDITOS.md` y las licencias de tipografías en `frontend/public/fonts/LICENCIAS.txt`. Las fuentes históricas se consultan desde los enlaces de cada ficha.
 
+### Subir imágenes a Cloudinary
+
+1. Copiar el **Cloud name**, la **API Key** y el **API Secret** de Cloudinary al `.env` de la raíz como `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` y `CLOUDINARY_API_SECRET`. En Vercel, agregar las mismas variables al entorno donde se usará la subida y volver a desplegar. El secreto se usa solo en el backend.
+2. Con la API conectada, iniciar sesión como Administrador General o Administrador. En **Panel → Armamentos**, crear o editar una ficha y elegir un archivo con **Subir imagen a Cloudinary**. El formulario admite JPG, PNG y WebP de hasta 10 MB.
+3. Tras la subida, el enlace se agrega a la lista de imágenes. Moverlo a la primera línea para usarlo como portada. Pulsar **Guardar armamento** para que MongoDB guarde el enlace y aparezca en la ficha. Los enlaces externos y las rutas `/images/` también se pueden usar en la lista.
+
+`POST /api/multimedia/firma` verifica la sesión y el rol. El navegador usa la firma para enviar el archivo directamente a Cloudinary. Si se cancela la edición o se quita un enlace, el archivo subido sigue disponible en la biblioteca de Cloudinary.
+
 ### Inicio de sesión con JWT
 
 El inicio de sesión (`POST /api/auth/login`) busca la cuenta activa (`cuenta_activa = true`) en la tabla `usuarios` de PostgreSQL (Neon) mediante un `JOIN` con `roles`, compara la clave con `scrypt` (`timingSafeEqual`), actualiza `ultimo_acceso` y entrega un JWT. El frontend lo guarda solo en memoria y lo envía en cada solicitud protegida como `Authorization: Bearer <token>`. En cada ruta protegida, la API verifica la firma y vigencia del token y vuelve a consultar en PostgreSQL que la cuenta siga activa; `auth.autenticar` no revisa el rol. En las rutas que exigen un rol, `requerirRol` lo comprueba a continuación y responde 403 si la cuenta no lo tiene. Las colecciones `Administradores` y `Sesiones` de MongoDB ya no las usa el login; solo se leen en `npm.cmd run migrar:admin` para bases antiguas.
@@ -318,6 +326,7 @@ El proyecto está configurado para desplegarse en Vercel: `vercel.json` construy
    | `MONGO_URI` | Cadena de conexión a MongoDB Atlas (sirve la cadena `mongodb+srv://...` o la estándar `mongodb://...`). |
    | `NEON_URI` | Cadena de conexión a Neon PostgreSQL (`postgresql://USUARIO:CLAVE@HOST/neondb?sslmode=require`). |
    | `JWT_SECRET` | Clave aleatoria para firmar los JWT (mínimo 32 caracteres). Para generarla en PowerShell:<br>`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
+   | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Credenciales del entorno de Cloudinary para habilitar la subida de imágenes en el panel. |
    | `FRONTEND_ORIGINS` | *(Opcional)* No hace falta cuando el frontend y la API están en el mismo dominio (en Vercel las peticiones van a `/api` de forma relativa). Solo es necesaria si el frontend y la API se alojaran en dominios distintos. |
 
    *(Nota: `ADMIN_EMAIL` y `ADMIN_PASSWORD` no van en esta tabla, porque en producción el código no las usa; solo las utiliza el seed).*

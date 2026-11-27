@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Modal } from '../components/Nav'
 import { request } from '../services/api'
+import { subirImagen, tiposImagenCloudinary } from '../services/cloudinary'
 import { ROL_GENERAL, rangoDe, puedeAscender, ordenarCuentas, filtrarCuentas, fechaCorta, solicitudAscenso } from '../services/soldados'
 
 const inputClass = 'w-full min-w-0 border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none'
@@ -70,11 +71,11 @@ function CheckBox({ label, name, checked = false }) {
   )
 }
 
-function FormActions({ busy, onClose, label = 'Guardar' }) {
+function FormActions({ busy, onClose, label = 'Guardar', submitDisabled = false }) {
   return (
     <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-border pt-5">
       <button type="button" onClick={onClose} disabled={busy} className={secondaryButton}>Cancelar</button>
-      <button type="submit" disabled={busy} className={primaryButton}>{busy ? 'Guardando…' : label}</button>
+      <button type="submit" disabled={busy || submitDisabled} className={primaryButton}>{busy ? 'Guardando…' : label}</button>
     </div>
   )
 }
@@ -93,8 +94,13 @@ function Actions({ name, onEdit, onDelete, onView }) {
   )
 }
 
-function WeaponForm({ record = {}, countries, conflicts, busy, onSubmit, onClose }) {
+function WeaponForm({ record = {}, countries, conflicts, busy, onSubmit, onClose, uploadToken }) {
   const [selectedEvents, setSelectedEvents] = useState((record.eventos || []).map(event => String(event.id_evento)))
+  const [upload, setUpload] = useState({ pending: false, error: '', message: '' })
+  const imageUrls = useRef(null)
+  const imageTypes = useRef(new Map())
+  const uploadController = useRef(null)
+  useEffect(() => () => uploadController.current?.abort(), [])
   const existingTypes = ['Rifle', 'Subfusil', 'Pistola', 'Ametralladora', 'Artillería', 'Vehículo blindado', 'Arma blanca', 'Lanzador']
   const types = [...new Set([...existingTypes, record.tipo_arma].filter(Boolean))]
 
@@ -102,8 +108,40 @@ function WeaponForm({ record = {}, countries, conflicts, busy, onSubmit, onClose
     setSelectedEvents(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])
   }
 
+  async function uploadImage(event) {
+    const file = event.currentTarget.files[0]
+    event.currentTarget.value = ''
+    if (!file || !uploadToken || busy || uploadController.current) return
+
+    const controller = new AbortController()
+    uploadController.current = controller
+    setUpload({ pending: true, error: '', message: 'Subiendo imagen a Cloudinary…' })
+    try {
+      const { url, tipo } = await subirImagen(file, uploadToken, controller.signal)
+      if (controller.signal.aborted) return
+      const input = imageUrls.current
+      const links = [input.value.trimEnd(), url].filter(Boolean).join('\n')
+      if (links.length > input.maxLength) throw new Error('La lista de imágenes está llena. Quita un enlace para agregar otro.')
+      input.value = links
+      imageTypes.current.set(url, tipo)
+      setUpload({ pending: false, error: '', message: 'Imagen añadida. Guarda la ficha para publicarla.' })
+    } catch (failure) {
+      if (!controller.signal.aborted) setUpload({ pending: false, error: failure.message, message: '' })
+    } finally {
+      uploadController.current = null
+    }
+  }
+
+  function submit(event) {
+    if (uploadController.current) {
+      event.preventDefault()
+      return
+    }
+    onSubmit(event, imageTypes.current)
+  }
+
   return (
-    <form onSubmit={onSubmit}>
+    <form onSubmit={submit}>
       <p className="mb-5 text-sm text-secondary-foreground">Complete los datos históricos de la ficha. Los campos con * son obligatorios.</p>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Nombre" name="nombre" value={record.nombre} required maxLength={120} placeholder="Ej. M1 Garand" />
@@ -149,10 +187,21 @@ function WeaponForm({ record = {}, countries, conflicts, busy, onSubmit, onClose
         })}
       </fieldset>
       <div className="mt-6 space-y-4">
-        <TextArea label="Imágenes (una dirección por línea; la primera será la portada)" name="imagenes" value={(record.multimedia || []).map(image => image.url_archivo).join('\n')} placeholder="https://…" maxLength={12000} />
+        <TextArea ref={imageUrls} label="Imágenes (una dirección por línea; la primera será la portada)" name="imagenes" value={(record.multimedia || []).map(image => image.url_archivo).join('\n')} placeholder="https://…" maxLength={12000} />
+        {uploadToken && (
+          <div>
+            <label className="block">
+              <span className="mb-1.5 block font-mono text-xs uppercase tracking-widest text-muted-foreground">Subir imagen a Cloudinary</span>
+              <input type="file" accept={tiposImagenCloudinary} onChange={uploadImage} disabled={busy || upload.pending} className={`${inputClass} disabled:opacity-50`} />
+            </label>
+            <p className="mt-1 text-xs text-muted-foreground">JPG, PNG o WebP. Hasta 10 MB por imagen.</p>
+            {upload.error && <p role="alert" className="mt-2 text-sm text-accent-foreground">{upload.error}</p>}
+            <p role="status" className="mt-2 text-sm text-secondary-foreground">{upload.message}</p>
+          </div>
+        )}
         <CheckBox label="Visible en el catálogo público" name="activo_en_catalogo" checked={record.activo_en_catalogo ?? true} />
       </div>
-      <FormActions busy={busy} onClose={onClose} label="Guardar armamento" />
+      <FormActions busy={busy} onClose={onClose} label="Guardar armamento" submitDisabled={upload.pending} />
     </form>
   )
 }
@@ -349,7 +398,7 @@ export default function AdminDashboard({ navigate, onLogout, weapons = [], count
     if (!busy) { setModal(null); setError('') }
   }
 
-  async function save(event) {
+  async function save(event, imageTypes) {
     event.preventDefault()
     if (busy) return
     const data = new FormData(event.currentTarget)
@@ -378,7 +427,13 @@ export default function AdminDashboard({ navigate, onLogout, weapons = [], count
             const oldEvent = record.eventos?.find(item => String(item.id_evento) === id)
             return { ...oldEvent, id_evento: id, nombre_conflicto: conflict.nombre_conflicto, fecha_inicio: conflict.fecha_inicio, fecha_fin: conflict.fecha_fin, teatro_operaciones: conflict.teatro_operaciones, rol: value(`rol_${id}`), facciones_usuarias: value(`facciones_${id}`).split(',').map(item => item.trim()).filter(Boolean), nota_historica: value(`nota_${id}`) }
           }),
-          multimedia: images.map((url, index) => ({ ...(record.multimedia?.find(image => image.url_archivo === url) || { _id: objectId(), descripcion_imagen: value('nombre'), tipo_archivo: 'image/jpeg' }), url_archivo: url, es_portada: index === 0 })),
+          multimedia: images.map((url, index) => ({
+            ...(record.multimedia?.find(image => image.url_archivo === url) || {
+              _id: objectId(), descripcion_imagen: value('nombre'), tipo_archivo: imageTypes?.get(url) || 'image/jpeg',
+            }),
+            url_archivo: url,
+            es_portada: index === 0,
+          })),
           referencias: record.referencias || [],
         }
       } else if (collection === 'conflicts') {
@@ -507,7 +562,7 @@ export default function AdminDashboard({ navigate, onLogout, weapons = [], count
       {modal && <Modal title={`${deleting ? 'Eliminar' : modal.action === 'edit' ? 'Editar' : modal.collection === 'references' ? 'Nueva' : 'Nuevo'} ${names[modal.collection]}`} onClose={closeModal}>
         {error && <p ref={errorMessage} role="alert" tabIndex={-1} className="mb-5 border border-accent bg-accent/20 px-4 py-3 text-sm text-accent-foreground">{error}</p>}
         {deleting ? <div><p className="break-words text-sm text-secondary-foreground">¿Eliminar «{modalName}»? Esta acción no se puede deshacer.</p><div className="mt-6 flex flex-wrap justify-end gap-3"><button onClick={closeModal} disabled={busy} className={secondaryButton}>Cancelar</button><button onClick={remove} disabled={busy} className="border border-accent bg-accent/30 px-4 py-2.5 font-mono text-xs uppercase text-accent-foreground disabled:opacity-50">{busy ? 'Eliminando…' : 'Confirmar eliminación'}</button></div></div> : <>
-          {modal.collection === 'weapons' && <WeaponForm record={modal.record} countries={countries} conflicts={conflicts} busy={busy} onSubmit={save} onClose={closeModal} />}
+          {modal.collection === 'weapons' && <WeaponForm record={modal.record} countries={countries} conflicts={conflicts} busy={busy} onSubmit={save} onClose={closeModal} uploadToken={mode === 'online' ? token : null} />}
           {modal.collection === 'conflicts' && <ConflictForm record={modal.record} weapons={weapons} busy={busy} onSubmit={save} onClose={closeModal} />}
           {modal.collection === 'countries' && <CountryForm record={modal.record} busy={busy} onSubmit={save} onClose={closeModal} />}
           {modal.collection === 'references' && <ReferenceForm entry={modal.record} weapons={weapons} conflicts={conflicts} busy={busy} onSubmit={save} onClose={closeModal} />}

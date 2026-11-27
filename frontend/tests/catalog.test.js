@@ -145,6 +145,16 @@ test('cada ficha incluye sus secciones y ambas exportaciones', async () => {
   assert.ok((await render('WeaponDetail', { id: 'inexistente' })).includes('Armamento no encontrado'))
 })
 
+test('la ficha muestra una imagen guardada en Cloudinary como portada y conserva la imagen local', async () => {
+  const url = 'https://res.cloudinary.com/synapse-demo/image/upload/v1/synapse-militaria/catalogo/portada.webp'
+  const local = { ...weapons[0].multimedia[0], es_portada: false }
+  const document = toDocument({ ...weapons[0], multimedia: [local, { url_archivo: url, tipo_archivo: 'image/webp', es_portada: true }] })
+  const weapon = normalizeWeapon(JSON.parse(JSON.stringify(document)))
+  const detail = await render('WeaponDetail', { weapons: [weapon], id: weapon._id })
+  const images = [...detail.matchAll(/<img[^>]* src="([^"]+)"/g)].map(match => match[1])
+  assert.deepEqual(images.slice(0, 3), [url, url, local.url_archivo])
+})
+
 test('login usa correo en modo online, botón en modo demo y ningún archivo de src contiene credenciales de prueba; panel tiene cuatro pestañas', async () => {
   const demoLogin = await render('AdminLogin')
   assert.ok(demoLogin.includes('Entrar en modo demostración'))
