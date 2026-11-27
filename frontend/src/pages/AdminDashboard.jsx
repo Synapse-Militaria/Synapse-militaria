@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Modal } from '../components/Nav'
+import { request } from '../services/api'
+import { ROL_GENERAL, rangoDe, puedeAscender, ordenarCuentas, filtrarCuentas, fechaCorta, solicitudAscenso } from '../services/soldados'
 
 const inputClass = 'w-full min-w-0 border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none'
 const primaryButton = 'bg-primary px-4 py-2.5 font-mono text-xs uppercase tracking-wider text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-wait disabled:opacity-50'
 const secondaryButton = 'border border-border px-4 py-2.5 font-mono text-xs uppercase tracking-wider text-secondary-foreground hover:text-foreground disabled:opacity-50'
+const errorClass = 'mb-5 border border-accent bg-accent/20 px-4 py-3 text-sm text-accent-foreground'
 const names = { weapons: 'Armamento', conflicts: 'Conflicto', countries: 'País / Facción', references: 'Referencia' }
 const specFields = [
   ['calibre', 'Calibre', 'text'],
@@ -227,17 +230,71 @@ function ReferenceForm({ entry, weapons, conflicts, busy, onSubmit, onClose }) {
   )
 }
 
-export default function AdminDashboard({ navigate, onLogout, weapons = [], countries = [], conflicts = [], onSave, onDelete, mode }) {
+// Pestaña solo para el Administrador General. La única acción posible es ascender un Soldado al Consejo;
+// desactivar, bajar de rango o eliminar cuentas existe solo en la API.
+function SoldiersSection({ token, soldiers, search, onSearch, promotion, onAsk, onCancel, onPromote, alert, alertRef }) {
+  if (!token) return <p className="border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-secondary-foreground">Esta función requiere conexión con la API.</p>
+  const accounts = filtrarCuentas(ordenarCuentas(soldiers.accounts), search)
+  return (
+    <div>
+      <p className="mb-5 text-sm text-secondary-foreground">Asciende a un soldado para que forme parte del Consejo y pueda administrar el catálogo.</p>
+      {alert && <p ref={alertRef} role="alert" tabIndex={-1} className={errorClass}>{alert}</p>}
+      {soldiers.status === 'loading' && <p role="status" className="border border-border px-4 py-8 text-center text-sm text-muted-foreground">Cargando soldados…</p>}
+      {soldiers.status === 'ready' && <>
+        <label className="mb-4 block max-w-md">
+          <span className="mb-1.5 block font-mono text-xs uppercase tracking-widest text-muted-foreground">Buscar por nombre o correo</span>
+          <input type="search" value={search} onChange={event => onSearch(event.target.value)} placeholder="Ej. Ana o ana@…" className={inputClass} />
+        </label>
+        <div className="overflow-x-auto"><table className="w-full border border-border"><thead><tr>{['Nombre', 'Correo', 'Rango', 'Estado', 'Alistado', 'Acciones'].map(title => <Th key={title}>{title}</Th>)}</tr></thead><tbody>
+          {accounts.map((account, index) => {
+            const confirming = promotion.id === account.id
+            const rowBusy = confirming && promotion.busy
+            return <tr key={account.id} className={`border-b border-border hover:bg-muted/30 ${index % 2 ? 'bg-muted/10' : ''}`}>
+              <td className="px-4 py-3 font-heading text-sm font-semibold uppercase tracking-wide">{account.nombre}</td>
+              <td className="px-4 py-3 font-mono text-xs text-secondary-foreground">{account.email}</td>
+              <td className="px-4 py-3"><span className="whitespace-nowrap bg-accent/20 px-2 py-0.5 font-mono text-xs uppercase text-accent-foreground">{rangoDe(account.rol)}</span></td>
+              <td className={`px-4 py-3 font-mono text-xs ${account.cuenta_activa ? 'text-secondary-foreground' : 'text-accent-foreground'}`}>{account.cuenta_activa ? 'Activo' : 'De baja'}</td>
+              <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-muted-foreground">{fechaCorta(account.creado_en)}</td>
+              <td className="px-4 py-3">
+                {confirming ? <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+                  <span className="text-secondary-foreground">¿Ascender a {account.nombre} al Consejo?</span>
+                  <button onClick={() => onPromote(account)} disabled={rowBusy} className="uppercase text-primary hover:underline disabled:cursor-wait disabled:opacity-50">{rowBusy ? 'Ascendiendo…' : 'Confirmar'}</button>
+                  <button onClick={onCancel} disabled={rowBusy} autoFocus className="uppercase text-secondary-foreground hover:text-foreground hover:underline disabled:opacity-50">Cancelar</button>
+                </div> : puedeAscender(account)
+                  ? <button onClick={() => onAsk(account)} disabled={promotion.busy} aria-label={`Ascender a ${account.nombre} al Consejo`} className="whitespace-nowrap font-mono text-xs uppercase text-primary hover:underline disabled:opacity-50">Ascender al Consejo</button>
+                  : <span className="font-mono text-xs text-muted-foreground">—</span>}
+              </td>
+            </tr>
+          })}
+        </tbody></table>
+        {!accounts.length && <p className="border border-t-0 border-border px-4 py-8 text-center text-sm text-muted-foreground">{soldiers.accounts.length ? 'Ningún soldado coincide con la búsqueda.' : 'No hay cuentas registradas.'}</p>}
+        </div>
+      </>}
+    </div>
+  )
+}
+
+export default function AdminDashboard({ navigate, onLogout, weapons = [], countries = [], conflicts = [], onSave, onDelete, mode, token = null, rol = '' }) {
   const [tab, setTab] = useState('weapons')
   const [modal, setModal] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const errorMessage = useRef(null)
+  const isGeneral = rol === ROL_GENERAL
+  const [soldiers, setSoldiers] = useState({ status: 'idle', accounts: [], error: '' })
+  const [soldierSearch, setSoldierSearch] = useState('')
+  const [promotion, setPromotion] = useState({ id: null, busy: false })
+  const [promotionError, setPromotionError] = useState('')
+  const soldierAlert = promotionError || (soldiers.status === 'error' ? soldiers.error : '')
+  const soldierAlertRef = useRef(null)
 
   useEffect(() => {
     if (error) errorMessage.current?.focus()
   }, [error])
+  useEffect(() => {
+    if (soldierAlert) soldierAlertRef.current?.focus()
+  }, [soldierAlert])
   const references = [...weapons.map(parent => ({ parent, collection: 'weapons' })), ...conflicts.map(parent => ({ parent, collection: 'conflicts' }))]
     .flatMap(({ parent, collection }) => (parent.referencias || []).map((reference, index) => ({ reference, parent, collection, index })))
   const tabs = [
@@ -245,8 +302,43 @@ export default function AdminDashboard({ navigate, onLogout, weapons = [], count
     ['conflicts', 'Conflictos', conflicts.length],
     ['countries', 'Países / Facciones', countries.length],
     ['references', 'Referencias', references.length],
+    ...(isGeneral ? [['soldiers', 'Soldados', soldiers.accounts.length]] : []),
   ]
-  const titles = { weapons: 'Gestión de Armamentos', conflicts: 'Gestión de Conflictos Bélicos', countries: 'Gestión de Países y Facciones', references: 'Fuentes y Referencias Bibliográficas' }
+  const titles = { weapons: 'Gestión de Armamentos', conflicts: 'Gestión de Conflictos Bélicos', countries: 'Gestión de Países y Facciones', references: 'Fuentes y Referencias Bibliográficas', soldiers: 'Registro de soldados' }
+
+  // Las cuentas se cargan al abrir la pestaña (y se reintenta si la carga anterior falló). Sin token no se llama a la API.
+  function openTab(id) {
+    setTab(id)
+    setNotice('')
+    setPromotionError('')
+    if (id !== 'soldiers' || !isGeneral || !token || soldiers.status === 'loading' || soldiers.status === 'ready') return
+    setSoldiers(current => ({ ...current, status: 'loading', error: '' }))
+    request('/usuarios', { token })
+      .then(data => setSoldiers({ status: 'ready', accounts: Array.isArray(data) ? data : [], error: '' }))
+      .catch(failure => setSoldiers({ status: 'error', accounts: [], error: failure.message || 'No se pudieron cargar los soldados.' }))
+  }
+
+  function askPromotion(account) {
+    if (promotion.busy) return
+    setPromotionError('')
+    setNotice('')
+    setPromotion({ id: account.id, busy: false })
+  }
+
+  async function promote(account) {
+    if (promotion.busy || !isGeneral || !token || !puedeAscender(account)) return
+    setPromotion({ id: account.id, busy: true })
+    setPromotionError('')
+    try {
+      const updated = await request(...solicitudAscenso(account, token))
+      setSoldiers(current => ({ ...current, accounts: current.accounts.map(item => item.id === account.id ? updated : item) }))
+      setNotice(`${updated?.nombre || account.nombre} ahora forma parte del Consejo. Verá el panel la próxima vez que inicie sesión.`)
+    } catch (failure) {
+      setPromotionError(failure.message || 'No se pudo ascender la cuenta.')
+    } finally {
+      setPromotion({ id: null, busy: false })
+    }
+  }
 
   function openModal(action, record) {
     setError('')
@@ -358,7 +450,7 @@ export default function AdminDashboard({ navigate, onLogout, weapons = [], count
         </div>
         <div className="mx-auto max-w-7xl overflow-x-auto px-4 sm:px-6">
           <div className="flex min-w-max" aria-label="Colecciones del catálogo">
-            {tabs.map(([id, label, count]) => <button key={id} onClick={() => { setTab(id); setNotice('') }} aria-current={tab === id ? 'page' : undefined} className={`whitespace-nowrap border-b-2 px-4 py-3 font-mono text-xs uppercase tracking-widest transition-colors sm:px-5 ${tab === id ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{label} <span className="ml-1">({count})</span></button>)}
+            {tabs.map(([id, label, count]) => <button key={id} onClick={() => openTab(id)} aria-current={tab === id ? 'page' : undefined} className={`whitespace-nowrap border-b-2 px-4 py-3 font-mono text-xs uppercase tracking-widest transition-colors sm:px-5 ${tab === id ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{label} <span className="ml-1">({count})</span></button>)}
           </div>
         </div>
       </div>
@@ -367,8 +459,10 @@ export default function AdminDashboard({ navigate, onLogout, weapons = [], count
         {notice && <div role="status" className="mb-6 flex items-center justify-between gap-4 border border-[#166534] bg-[#052e16] px-4 py-3 text-sm text-[#4ade80]"><span>{notice}</span><button aria-label="Cerrar confirmación" onClick={() => setNotice('')} className="px-2 text-xl">×</button></div>}
         <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <h2 className="font-heading text-xl font-semibold uppercase tracking-wide">{titles[tab]}</h2>
-          <button onClick={() => openModal('create')} className={primaryButton}>+ {tab === 'references' ? 'Nueva Referencia' : `Nuevo ${names[tab]}`}</button>
+          {tab !== 'soldiers' && <button onClick={() => openModal('create')} className={primaryButton}>+ {tab === 'references' ? 'Nueva Referencia' : `Nuevo ${names[tab]}`}</button>}
         </div>
+
+        {tab === 'soldiers' && isGeneral && <SoldiersSection token={token} soldiers={soldiers} search={soldierSearch} onSearch={setSoldierSearch} promotion={promotion} onAsk={askPromotion} onCancel={() => setPromotion({ id: null, busy: false })} onPromote={promote} alert={soldierAlert} alertRef={soldierAlertRef} />}
 
         {tab === 'weapons' && <div className="overflow-x-auto"><table className="w-full border border-border"><thead><tr>{['Nombre', 'Categoría', 'País', 'Año', 'Conflictos', 'Acciones'].map(title => <Th key={title}>{title}</Th>)}</tr></thead><tbody>
           {weapons.map((weapon, index) => <tr key={weapon._id} className={`border-b border-border hover:bg-muted/30 ${index % 2 ? 'bg-muted/10' : ''}`}>

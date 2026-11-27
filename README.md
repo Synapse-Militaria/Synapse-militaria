@@ -116,6 +116,8 @@ El registro público (`POST /api/auth/registro`, con `nombre`, `email` y `passwo
 
 Solo el Administrador General puede ascender una cuenta a Administrador, con `PATCH /api/usuarios/:id` y el body `{"rol":"Administrador"}`. Con `{"rol":"Usuario"}` se le quita ese rol.
 
+En el panel, la pestaña **Soldados** (visible solo para el Administrador General y con conexión a la API) lista las cuentas con nombres de rango: Soldado (Usuario), Oficial del Consejo (Administrador) y General (Administrador General). Permite buscar por nombre o correo y ascender a un Usuario activo a Administrador, previa confirmación. La API aplica el nuevo rol de inmediato; la persona ascendida verá el panel la próxima vez que inicie sesión. Desactivar, bajar de rol y eliminar cuentas existen solo en la API (`PATCH` y `DELETE /api/usuarios/:id`) como medida de emergencia y no se muestran en la página.
+
 ## Instalar y ejecutar desde otra copia
 
 Requiere Node.js 22.12 o superior y Docker Desktop iniciado, o una instalación de MongoDB accesible. Los comandos siguientes son para PowerShell en Windows; en Linux o macOS se usa `npm` en lugar de `npm.cmd`.
