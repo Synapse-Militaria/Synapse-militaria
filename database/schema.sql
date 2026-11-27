@@ -40,3 +40,16 @@ ON CONFLICT (nombre) DO NOTHING;
 -- Índices para optimizar búsquedas por email y favoritos
 CREATE INDEX IF NOT EXISTS idx_usuarios_email ON usuarios(email);
 CREATE INDEX IF NOT EXISTS idx_favoritos_usuario ON favoritos(usuario_id);
+
+-- Tokens de recuperación de contraseña (de un solo uso y con expiración)
+CREATE TABLE IF NOT EXISTS recuperaciones_password (
+  id SERIAL PRIMARY KEY,
+  usuario_id INT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  token_hash TEXT UNIQUE NOT NULL,
+  vence_en TIMESTAMPTZ NOT NULL,
+  usado_en TIMESTAMPTZ,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_recuperaciones_password_usuario
+  ON recuperaciones_password (usuario_id);
