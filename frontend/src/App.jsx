@@ -10,6 +10,7 @@ import Account from './pages/Account'
 import { resolvePage, pageUrl } from './utils/recovery'
 import AdminDashboard from './pages/AdminDashboard'
 import QueryReports from './pages/QueryReports'
+import WorldMapPage from './pages/WorldMapPage'
 import { weapons, countries, conflicts, normalizeWeapon, normalizeCountry, normalizeConflict } from './data/mockData'
 import { loadCatalog, request, toDocument } from './services/api'
 
@@ -45,7 +46,10 @@ function makeId() {
 
 // Se actualizan también las copias extendidas descritas en el informe.
 function updateCatalog(catalog, collection, record) {
-  const item = normalizers[collection](record)
+  // El formulario de países no envía la historia: en modo demostración se conserva la que ya tenía.
+  // En modo online la API devuelve el documento completo, que tiene prioridad.
+  const previous = collection === 'countries' ? catalog.countries.find(r => r._id === String(record._id)) : null
+  const item = normalizers[collection](previous ? { historia: previous.historia, papel_conflictos: previous.papel_conflictos, fuentes: previous.fuentes, ...record } : record)
   const next = { ...catalog, [collection]: [...catalog[collection].filter(r => r._id !== item._id), item] }
   if (collection === 'countries') {
     next.weapons = next.weapons.map(w => w.pais_origen?.id_pais === item._id
@@ -237,6 +241,7 @@ export default function App() {
       {page.view === 'home' && <Home navigate={navigate} {...publicCatalog} />}
       {page.view === 'encyclopedia' && <Encyclopedia key={pageUrl(page)} navigate={navigate} initialSearch={page.search} initialCategory={page.category} initialConflict={page.conflict} {...publicCatalog} />}
       {page.view === 'queries' && <QueryReports mode={mode} navigate={navigate} {...publicCatalog} />}
+      {page.view === 'map' && <WorldMapPage navigate={navigate} codigo={page.codigo} mode={mode} {...publicCatalog} />}
       {page.view === 'weapon' && <WeaponDetail key={page.id} id={page.id} navigate={navigate} mode={mode} {...(isAdmin ? catalog : publicCatalog)} />}
       {(page.view === 'login' || ((page.view === 'admin' || page.view === 'account') && !session)) && <AdminLogin navigate={navigate} onLogin={handleLogin} onDemoLogin={handleDemoLogin} mode={mode} message={sessionMessage} />}
       {page.view === 'register' && <Register navigate={navigate} onRegister={handleRegister} mode={mode} />}

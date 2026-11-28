@@ -9,6 +9,7 @@ Enciclopedia de armamento histórico con React, Vite y Tailwind CSS. El frontend
 | Inicio | Buscador, armas destacadas, contadores y accesos al catálogo por categoría o conflicto. |
 | Enciclopedia | Búsqueda por nombre, designación, descripción, país, calibre y otros datos de la ficha. Filtros combinables por categoría, país, conflicto y rango de años. Ordenamiento por nombre, año o cantidad de conflictos. |
 | Consultas | Reporte de armas por país con filtros de año, tipo y mínimo de armas; agregación real de MongoDB con JOIN y agrupación. |
+| Mapa | Mapa del mundo a pantalla completa con estilo de sala de mando (cuadrícula, líneas de escaneo, barrido de radar, reloj UTC y coordenadas del cursor) y los países del catálogo resaltados. Sobre cada capital hay un pin con la bandera del país (la URSS, sin bandera moderna, muestra «URSS»); los pines de Europa se abren en dos filas para que todos se puedan pulsar, y se usan con el mouse o con el teclado (Tab y Enter o Espacio). En pantallas chicas, debajo del mapa hay además un botón por país. Un país creado o editado desde el panel (**Países / Facciones**) aparece en el mapa según su código ISO 3166-1 de dos letras (tabla en `frontend/src/utils/codigosIso.js`): se resalta su territorio y su pin va en el centroide de su polígono más grande, con un desplazamiento elegido para no tapar a otros pines; si en un ancho no queda lugar, el punto sigue siendo un botón y el país está en la fila del celular. Los códigos históricos (SU, YU, CS y DD) se marcan en su capital sin pintar territorio. Un código que no está en la tabla o cuyo país no tiene forma en el mapa a escala 1:110m (micro-Estados como Mónaco) deja el país en la lista «Países del catálogo sin ubicación en el mapa». El formulario avisa en vivo qué pasará con el código y no deja guardar un código que ya usa otro país, porque `/mapa/<código>` abriría el país equivocado. Al elegir un país se muestra una animación de carga de 1,5 s (se salta con clic, Enter o Escape y no aparece con `prefers-reduced-motion`) y se abre su expediente en `/mapa/<código>` (por ejemplo `/mapa/us` o `/mapa/su`). Bajo la bandera y el nombre hay tres pestañas, que se recorren con las flechas, Inicio y Fin: **País** (tipo de facción, región, año de fundación, si existe actualmente, historia, papel del país en cada conflicto donde se usaron sus armas, con enlace a la Enciclopedia filtrada, y fuentes), **Armas del país** (las armas que se originaron en él, cada una con su ficha, y los conflictos donde se usaron, con cuántas armas del país participaron) e **Información** (datos calculados a partir del catálogo: primera y última guerra registradas, totales, arma más antigua y más reciente, armas por tipo, arma usada en más conflictos y período cubierto). Ver [Historia de los países](#historia-de-los-países-paises_facciones). **← Volver al mapa** devuelve el foco al pin del país. Un código desconocido muestra «País no encontrado». Funciona con los datos de la API o con los locales. |
 | Ficha del arma | Descripción histórica, especificaciones, galería ampliable, fuentes enlazadas y línea de tiempo de conflictos. |
 | Ingreso administrativo | Formulario de correo y contraseña, mensajes de error, acceso al panel y modal «¿Olvidó su contraseña?» (en modo online solicita el enlace de recuperación por correo vía Brevo; en modo demostración mantiene la simulación). |
 | Crear cuenta | Formulario de registro (nombre, correo y contraseña) que crea una cuenta con rol Usuario e inicia la sesión. |
@@ -20,7 +21,7 @@ En Consultas, el botón **Descargar CSV** exporta el reporte de armas por país 
 
 La búsqueda ignora mayúsculas y tildes. Cuando no hay coincidencias, muestra un estado vacío con un botón para restablecer todos los filtros.
 
-La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro`, `/restablecer`, `/cuenta` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
+La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/mapa`, `/mapa/:codigo`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro`, `/restablecer`, `/cuenta` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
 
 El menú principal adapta sus opciones según el rol de la sesión: sin sesión muestra **Iniciar sesión**; con sesión muestra el nombre y rol (`nombre · rol`) junto a **Cerrar sesión**, y habilita **Panel Admin** únicamente para cuentas con rol `Administrador` o `Administrador General`.
 
@@ -43,6 +44,47 @@ La sesión del frontend está en memoria. Termina al recargar, al cerrar sesión
 La API ofrece consultas individuales en `GET /api/paises/:id` y `GET /api/conflictos/:id`. Su búsqueda de armas consulta nombre, designación, descripción, etiquetas, calibre, país y conflicto con expresiones regulares escapadas que toleran tildes. Las operaciones compuestas del catálogo usan transacciones y requieren el replica set configurado en Compose; la actualización de armas asociadas a un conflicto se escribe en un solo lote.
 
 Las tipografías y las fotografías originales se sirven localmente desde `frontend/public/`. Las 18 fotografías de la ampliación se cargan desde Wikimedia Commons y requieren conexión a internet; no se descargaron porque la autorización de red no se completó. Los créditos de todas las fotos están en `frontend/public/images/CREDITOS.md` y las licencias de tipografías en `frontend/public/fonts/LICENCIAS.txt`. Las fuentes históricas se consultan desde los enlaces de cada ficha.
+
+La geometría del mapa viene del paquete `world-atlas` (`countries-110m.json`, licencia ISC, con datos de Natural Earth, de dominio público) y se dibuja con `d3-geo` y `topojson-client`; se carga aparte, solo al abrir `/mapa`. Las banderas de los pines y de los expedientes se cargan desde flagcdn.com y requieren conexión a internet; si una no carga, se muestra el código del país. La Unión Soviética no existe en los mapas actuales: se marca en Moscú sin pintar ningún territorio actual y se muestra sin bandera moderna.
+
+### Historia de los países (Paises_Facciones)
+
+Cada documento de `Paises_Facciones` puede tener tres campos opcionales, que el expediente muestra en la pestaña **País**. Los países creados desde el panel no los tienen y siguen validando; el formulario de países no los envía, así que editar un país desde el panel (`PUT /api/paises/:id`) no los borra. `GET /api/paises` y `GET /api/paises/:id` los devuelven con el resto del documento.
+
+| Campo | Tipo | Reglas |
+| --- | --- | --- |
+| `historia` | Texto | Máximo 2000 caracteres. |
+| `papel_conflictos` | Lista de `{ id_evento, papel }` | `id_evento` (ObjectId de `Eventos_Conflictos`) y `papel` (máximo 500 caracteres) son obligatorios; cada conflicto puede aparecer una sola vez. |
+| `fuentes` | Lista de `{ titulo, url }` | `titulo` es obligatorio; `url` debe empezar con `http://`, `https://` o `/`. |
+
+Ejemplo acortado (la URSS, como lo devuelve la API):
+
+```json
+{
+  "_id": "6713f1a0c9d8e20015a4b002",
+  "nombre": "Unión Soviética",
+  "codigo_iso": "SU",
+  "historia": "La Unión Soviética se fundó en 1922, tras la Revolución rusa y la guerra civil, y se disolvió en 1991. …",
+  "papel_conflictos": [
+    { "id_evento": "6713f1a0c9d8e20015a4b206", "papel": "No envió un ejército regular, pero fue la principal fuente extranjera de armamento de la República …" },
+    { "id_evento": "6713f1a0c9d8e20015a4b204", "papel": "Intervino militarmente en diciembre de 1979 en apoyo del gobierno comunista afgano …" }
+  ],
+  "fuentes": [
+    { "titulo": "Wikipedia: Unión Soviética", "url": "https://es.wikipedia.org/wiki/Uni%C3%B3n_Sovi%C3%A9tica" },
+    { "titulo": "Wikipedia: Guerra civil española", "url": "https://es.wikipedia.org/wiki/Guerra_civil_espa%C3%B1ola" }
+  ]
+}
+```
+
+Los textos de los 8 países del mapa están en `frontend/src/data/historiaPaises.js` y se incorporan a `countries` de `mockData.js` por `codigo_iso`, así que los usan el modo demostración y el seed (`npm run seed -- --check` comprueba que cada `id_evento` exista en los conflictos). El seed no modifica los países que ya existen en Atlas; para agregarles estos campos se usa la migración:
+
+| Comando | Resultado |
+| --- | --- |
+| `npm run migrar:historia` | Modo de prueba: lee Atlas sin escribir y muestra por país (solo el nombre) si se agregaría la historia y cuántos papeles y fuentes. |
+| `npm run migrar:historia -- --aplicar` | Ejecuta el respaldo obligatorio y agrega con `$set` solo los campos que el documento no tiene, sin pisar textos editados. Solo incluye papeles cuyo conflicto existe en `Eventos_Conflictos` y registra la migración en `Migraciones_Catalogo`. Volver a ejecutarla no cambia nada. |
+| `npm run migrar:historia -- --revertir backups/migracion-historia-AAAA-MM-DD_HH-mm-ss.json` | Muestra qué campos se quitarían. Añade `--aplicar` para quitarlos con `$unset` después de un nuevo respaldo; un campo editado después de la migración se conserva. |
+
+La prueba requiere `MONGO_URI`; para aplicar o revertir también se requiere `NEON_URI`, porque el respaldo previo lee Atlas y Neon. Antes de escribir, la migración guarda en `backups/migracion-historia-AAAA-MM-DD_HH-mm-ss.json` los `_id` y los campos que agrega.
 
 ### Subir imágenes a Cloudinary
 
@@ -370,7 +412,7 @@ El servicio `respaldos` de `compose.yaml` (`docker compose up -d respaldos`) sol
 
 Desde `frontend/`: `npm.cmd test`, `npm.cmd run lint` y `npm.cmd run build`.
 
-Las pruebas del frontend comprueban los datos, relaciones, fotografías locales, CSV, pantallas, reportes y filtros por años, categoría y conflicto. Las del backend comprueban modelos, autenticación, sincronización, ampliación del seed y el contrato HTTP del reporte con modelos simulados. También cubren los respaldos (con bases simuladas y carpetas temporales), la recuperación de contraseña con Brevo simulado y la firma de Cloudinary, sin llamar a servicios reales.
+Las pruebas del frontend comprueban los datos, relaciones, fotografías locales, CSV, pantallas, reportes, filtros por años, categoría y conflicto, y los datos y el panel del mapa. Las del backend comprueban modelos, autenticación, sincronización, ampliación del seed y el contrato HTTP del reporte con modelos simulados. También cubren los respaldos (con bases simuladas y carpetas temporales), la recuperación de contraseña con Brevo simulado y la firma de Cloudinary, sin llamar a servicios reales.
 
 Desde la raíz: `npm.cmd test` comprueba la lógica del backend con modelos simulados y `npm.cmd run seed -- --check` valida los datos iniciales sin conectarse a MongoDB.
 

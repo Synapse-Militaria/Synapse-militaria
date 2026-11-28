@@ -22,6 +22,7 @@ export default function Nav({
         })} className={`font-mono text-xs tracking-wider uppercase transition-colors ${page.view === 'encyclopedia' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
             Enciclopedia
           </button>
+          <button onClick={() => navigate({ view: 'map' })} className={`font-mono text-xs tracking-wider uppercase transition-colors ${page.view === 'map' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}>Mapa</button>
           <button onClick={() => navigate({ view: 'queries' })} className={`font-mono text-xs tracking-wider uppercase transition-colors ${page.view === 'queries' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}>Consultas</button>
           {hasSession ? <>
               {accountLabel && <span className="max-w-48 truncate font-mono text-xs text-secondary-foreground">{accountLabel}</span>}
@@ -66,6 +67,7 @@ export default function Nav({
       }} className="font-mono text-xs tracking-wider text-left text-foreground uppercase">
             Enciclopedia
           </button>
+          <button onClick={() => { navigate({ view: 'map' }); setMobileOpen(false); }} className="font-mono text-xs tracking-wider text-left text-foreground uppercase">Mapa</button>
           <button onClick={() => { navigate({ view: 'queries' }); setMobileOpen(false); }} className="font-mono text-xs tracking-wider text-left text-foreground uppercase">Consultas</button>
           {hasSession ? <>
               {accountLabel && <span className="max-w-full truncate font-mono text-xs text-secondary-foreground">{accountLabel}</span>}

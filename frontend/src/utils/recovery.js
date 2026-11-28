@@ -15,6 +15,14 @@ export function resolvePage(pathname, search = '') {
     }
   }
   if (pathname === '/consultas') return { view: 'queries' }
+  if (pathname === '/mapa' || pathname === '/mapa/') return { view: 'map' }
+  if (pathname.startsWith('/mapa/')) {
+    // /mapa/<codigo_iso en minúsculas>: expediente del país. Un solo segmento, sin subrutas.
+    const segmento = pathname.slice(6).replace(/\/$/, '')
+    if (segmento.includes('/')) return { view: 'not-found' }
+    try { return { view: 'map', codigo: decodeURIComponent(segmento).trim().toLowerCase() } }
+    catch { return { view: 'not-found' } }
+  }
   if (pathname.startsWith('/arma/')) {
     try { return { view: 'weapon', id: decodeURIComponent(pathname.slice(6)) } }
     catch { return { view: 'not-found' } }
@@ -36,6 +44,7 @@ export function pageUrl(page) {
   if (page.view === 'account') return '/cuenta'
   if (page.view === 'admin') return '/admin'
   if (page.view === 'queries') return '/consultas'
+  if (page.view === 'map') return page.codigo ? `/mapa/${encodeURIComponent(String(page.codigo).toLowerCase())}` : '/mapa'
   const params = new URLSearchParams()
   if (page.search) params.set('q', page.search)
   if (page.category) params.set('categoria', page.category)

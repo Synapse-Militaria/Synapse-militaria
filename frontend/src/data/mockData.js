@@ -1,6 +1,7 @@
 import { additionalCountries, additionalConflicts, buildAdditionalWeapons, buildWeaponEnrichments } from './catalogExpansion.js'
 import { catalogImages } from './catalogImages.js'
 import { catalogImagesExtra } from './catalogImagesExtra.js'
+import { conHistoria } from './historiaPaises.js'
 
 const archiveImages = { ...catalogImages, ...catalogImagesExtra }
 
@@ -39,6 +40,14 @@ export function normalizeCountry(raw = {}) {
     anio_fundacion: raw.anio_fundacion ?? null,
     existe_actualmente: raw.existe_actualmente ?? true,
     bandera, region: raw.region ?? '',
+    // Historia y papel en los conflictos (Paises_Facciones); la API puede enviar los ObjectId como { $oid }.
+    historia: typeof raw.historia === 'string' ? raw.historia : '',
+    papel_conflictos: (Array.isArray(raw.papel_conflictos) ? raw.papel_conflictos : [])
+      .map(item => ({ id_evento: idOf(item?.id_evento), papel: String(item?.papel ?? '') }))
+      .filter(item => item.id_evento && item.papel),
+    fuentes: (Array.isArray(raw.fuentes) ? raw.fuentes : [])
+      .map(item => ({ titulo: String(item?.titulo ?? ''), url: String(item?.url ?? '') }))
+      .filter(item => item.titulo),
     id, name: nombre, flag: bandera,
   }
 }
@@ -143,7 +152,7 @@ export const countries = [
   { _id: oid('003'), nombre: 'Alemania', tipo_faccion: 'Estado', codigo_iso: 'DE', anio_fundacion: 1871, existe_actualmente: true, bandera: '🇩🇪', region: 'Europa' },
   { _id: oid('004'), nombre: 'Reino Unido', tipo_faccion: 'Estado', codigo_iso: 'GB', anio_fundacion: 1801, existe_actualmente: true, bandera: '🇬🇧', region: 'Europa' },
   ...additionalCountries,
-].map(normalizeCountry)
+].map(pais => normalizeCountry(conHistoria(pais)))
 
 const conflictRecords = [
   { _id: oid('201'), nombre_conflicto: 'Segunda Guerra Mundial', fecha_inicio: '1939-09-01', fecha_fin: '1945-09-02', teatro_operaciones: 'Europa, África, Asia y el Pacífico', descripcion: 'Conflicto mundial entre los Aliados y las potencias del Eje. El catálogo reúne una selección de armas de infantería y vehículos empleados durante este periodo.', facciones: ['Aliados', 'Eje'], imagen: '/images/t34.jpg' },
