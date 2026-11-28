@@ -9,6 +9,7 @@ Enciclopedia de armamento histórico con React, Vite y Tailwind CSS. El frontend
 | Inicio | Buscador, armas destacadas, contadores y accesos al catálogo por categoría o conflicto. |
 | Enciclopedia | Búsqueda por nombre, designación, descripción, país, calibre y otros datos de la ficha. Filtros combinables por categoría, país, conflicto y rango de años. Ordenamiento por nombre, año o cantidad de conflictos. |
 | Consultas | Reporte de armas por país con filtros de año, tipo y mínimo de armas; agregación real de MongoDB con JOIN y agrupación. |
+| Cronología | Línea de tiempo interactiva de conflictos (`/cronologia`) con eje por décadas en UTC, miniaturas escalonadas, barras por carril (Gantt), reproductor temporal, detalle de superposiciones y secuencia ordenada de inicios y fines. |
 | Ficha del arma | Descripción histórica, especificaciones, galería ampliable, fuentes enlazadas y línea de tiempo de conflictos. |
 | Ingreso administrativo | Formulario de correo y contraseña, mensajes de error, acceso al panel y modal «¿Olvidó su contraseña?» (en modo online solicita el enlace de recuperación por correo vía Brevo; en modo demostración mantiene la simulación). |
 | Crear cuenta | Formulario de registro (nombre, correo y contraseña) que crea una cuenta con rol Usuario e inicia la sesión. |
@@ -20,7 +21,7 @@ En Consultas, el botón **Descargar CSV** exporta el reporte de armas por país 
 
 La búsqueda ignora mayúsculas y tildes. Cuando no hay coincidencias, muestra un estado vacío con un botón para restablecer todos los filtros.
 
-La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro`, `/restablecer`, `/cuenta` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
+La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/cronologia`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro`, `/restablecer`, `/cuenta` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
 
 El menú principal adapta sus opciones según el rol de la sesión: sin sesión muestra **Iniciar sesión**; con sesión muestra el nombre y rol (`nombre · rol`) junto a **Cerrar sesión**, y habilita **Panel Admin** únicamente para cuentas con rol `Administrador` o `Administrador General`.
 

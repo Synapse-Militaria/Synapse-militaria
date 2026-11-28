@@ -23,6 +23,7 @@ export default function Nav({
             Enciclopedia
           </button>
           <button onClick={() => navigate({ view: 'queries' })} className={`font-mono text-xs tracking-wider uppercase transition-colors ${page.view === 'queries' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}>Consultas</button>
+          <button onClick={() => navigate({ view: 'timeline' })} className={`font-mono text-xs tracking-wider uppercase transition-colors ${page.view === 'timeline' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}>Cronología</button>
           {hasSession ? <>
               {accountLabel && <span className="max-w-48 truncate font-mono text-xs text-secondary-foreground">{accountLabel}</span>}
               <button onClick={() => navigate({
@@ -67,6 +68,7 @@ export default function Nav({
             Enciclopedia
           </button>
           <button onClick={() => { navigate({ view: 'queries' }); setMobileOpen(false); }} className="font-mono text-xs tracking-wider text-left text-foreground uppercase">Consultas</button>
+          <button onClick={() => { navigate({ view: 'timeline' }); setMobileOpen(false); }} className={`font-mono text-xs tracking-wider text-left uppercase ${page.view === 'timeline' ? 'text-primary' : 'text-foreground'}`}>Cronología</button>
           {hasSession ? <>
               {accountLabel && <span className="max-w-full truncate font-mono text-xs text-secondary-foreground">{accountLabel}</span>}
               <button onClick={() => {
