@@ -51,6 +51,20 @@ Las tipografías y las fotografías originales se sirven localmente desde `front
 
 `POST /api/multimedia/firma` verifica la sesión y el rol. El navegador usa la firma para enviar el archivo directamente a Cloudinary. Si se cancela la edición o se quita un enlace, el archivo subido sigue disponible en la biblioteca de Cloudinary.
 
+#### Migrar las imágenes de las fichas existentes
+
+Ejecuta los comandos desde la raíz. La prueba requiere `MONGO_URI` y las tres variables `CLOUDINARY_*`. Para aplicar una migración o una reversión también se requiere `NEON_URI`, porque el respaldo previo lee Atlas y Neon.
+
+| Comando | Resultado |
+| --- | --- |
+| `npm run migrar:imagenes` | Consulta Atlas en modo de solo lectura. Enumera las fotos locales, de Wikimedia, de Cloudinary y de otros orígenes por ficha. |
+| `npm run migrar:imagenes -- --aplicar` | Ejecuta el respaldo obligatorio, sube las fotos locales y de Wikimedia y actualiza las URLs de cada ficha si todas sus subidas se verificaron y las URLs originales siguen vigentes. |
+| `npm run migrar:imagenes -- --revertir backups/migracion-imagenes-AAAA-MM-DD_HH-mm-ss.json` | Muestra qué URLs se restaurarían. Añade `--aplicar` para restaurarlas después de un nuevo respaldo, siempre que sigan apuntando a la URL registrada. |
+
+El archivo `backups/migracion-imagenes-AAAA-MM-DD_HH-mm-ss.json` registra cada URL original, su reemplazo y la imagen a la que corresponde. Se guarda antes de actualizar cada ficha para poder recuperar una migración interrumpida. El script conserva la portada, el orden y la descripción. La reversión deja los archivos en la biblioteca de Cloudinary.
+
+El modo demostración sigue usando las fotos locales y las URLs originales. La autoría y las licencias de Wikimedia permanecen vigentes y están en `frontend/public/images/CREDITOS.md`.
+
 ### Inicio de sesión con JWT
 
 El inicio de sesión (`POST /api/auth/login`) busca la cuenta activa (`cuenta_activa = true`) en la tabla `usuarios` de PostgreSQL (Neon) mediante un `JOIN` con `roles`, compara la clave con `scrypt` (`timingSafeEqual`), actualiza `ultimo_acceso` y entrega un JWT. El frontend lo guarda solo en memoria y lo envía en cada solicitud protegida como `Authorization: Bearer <token>`. En cada ruta protegida, la API verifica la firma y vigencia del token y vuelve a consultar en PostgreSQL que la cuenta siga activa; `auth.autenticar` no revisa el rol. En las rutas que exigen un rol, `requerirRol` lo comprueba a continuación y responde 403 si la cuenta no lo tiene. Las colecciones `Administradores` y `Sesiones` de MongoDB ya no las usa el login; solo se leen en `npm.cmd run migrar:admin` para bases antiguas.

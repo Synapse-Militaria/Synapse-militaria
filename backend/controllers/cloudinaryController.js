@@ -1,5 +1,6 @@
-const { createHash, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const { errorHTTP } = require('./armaController');
+const { firmarParametros } = require('../utils/cloudinary');
 
 function firmarSubida(req, res, next) {
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
@@ -15,9 +16,7 @@ function firmarSubida(req, res, next) {
     public_id: `synapse-militaria/catalogo/${randomUUID()}`,
     timestamp: String(Math.floor(Date.now() / 1000)),
   };
-  // Cloudinary verifica los parámetros en orden alfabético, seguidos por el secreto.
-  const carga = Object.keys(parametros).sort().map(nombre => `${nombre}=${parametros[nombre]}`).join('&');
-  const signature = createHash('sha256').update(carga + apiSecret).digest('hex');
+  const signature = firmarParametros(parametros, apiSecret);
 
   res.set('Cache-Control', 'no-store').json({
     success: true,
