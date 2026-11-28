@@ -55,28 +55,39 @@ export default function AdminLogin({ navigate, onLogin, onDemoLogin, mode, messa
 function RecoveryModal({ mode, initialEmail, onClose }) {
   const [email, setEmail] = useState(initialEmail)
   const [sent, setSent] = useState(false)
+  const [apiMessage, setApiMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const isDemo = mode === 'demo'
+
   async function submit(event) {
     event.preventDefault()
     setBusy(true)
     setError('')
     try {
-      if (mode === 'online') await request('/auth/recuperar', { method: 'POST', body: { email: email.trim().toLowerCase() } })
+      if (!isDemo) {
+        const data = await request('/auth/recuperar', { method: 'POST', body: { email: email.trim().toLowerCase() } })
+        setApiMessage(data?.message || '')
+      }
       setSent(true)
-    } catch (error) { setError(error.message) }
+    } catch (err) { setError(err.message) }
     finally { setBusy(false) }
   }
+
   return <Modal title="Recuperación de contraseña" onClose={onClose}>
-    {sent ? <div role="status" className="space-y-4">
+    {sent ? (isDemo ? <div role="status" className="space-y-4">
       <p className="border border-green-800 bg-green-950 p-4 text-green-400">Simulación de recuperación completada.</p>
       <p className="text-secondary-foreground">Se mostró el flujo de recuperación para {email}. No se guardó una solicitud ni se generó o envió un enlace. La contraseña no cambió.</p>
       <button onClick={onClose} className="bg-primary text-primary-foreground px-4 py-2 font-mono text-xs uppercase">Volver al ingreso</button>
-    </div> : <form onSubmit={submit} className="space-y-5">
-      <p className="text-secondary-foreground">Ingresa tu correo para ver la simulación de recuperación. Este formulario no envía correos ni modifica contraseñas.</p>
+    </div> : <div role="status" className="space-y-4">
+      <p className="border border-green-800 bg-green-950 p-4 text-green-400">{apiMessage}</p>
+      <p className="text-secondary-foreground">Revisa también la carpeta de spam. El enlace vence en 30 minutos.</p>
+      <button onClick={onClose} className="bg-primary text-primary-foreground px-4 py-2 font-mono text-xs uppercase">Volver al ingreso</button>
+    </div>) : <form onSubmit={submit} className="space-y-5">
+      <p className="text-secondary-foreground">{isDemo ? 'Ingresa tu correo para ver la simulación de recuperación. Este formulario no envía correos ni modifica contraseñas.' : 'Ingresa el correo de tu cuenta y te enviaremos un enlace para restablecer la contraseña.'}</p>
       <label className="block"><span className="block mb-2 font-mono text-xs text-muted-foreground">Correo de recuperación</span><input type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required maxLength={254} className={inputClass} /></label>
       {error && <p role="alert" className="text-accent-foreground">{error}</p>}
-      <button disabled={busy} className="bg-primary text-primary-foreground px-4 py-3 font-mono text-xs uppercase">{busy ? 'Procesando…' : 'Simular recuperación'}</button>
+      <button disabled={busy || mode === 'loading'} className="bg-primary text-primary-foreground px-4 py-3 font-mono text-xs uppercase disabled:opacity-50">{isDemo ? (busy ? 'Procesando…' : 'Simular recuperación') : (busy ? 'Enviando…' : mode === 'loading' ? 'Comprobando conexión…' : 'Enviar enlace')}</button>
     </form>}
   </Modal>
 }

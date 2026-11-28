@@ -10,15 +10,16 @@ Enciclopedia de armamento histórico con React, Vite y Tailwind CSS. El frontend
 | Enciclopedia | Búsqueda por nombre, designación, descripción, país, calibre y otros datos de la ficha. Filtros combinables por categoría, país, conflicto y rango de años. Ordenamiento por nombre, año o cantidad de conflictos. |
 | Consultas | Reporte de armas por país con filtros de año, tipo y mínimo de armas; agregación real de MongoDB con JOIN y agrupación. |
 | Ficha del arma | Descripción histórica, especificaciones, galería ampliable, fuentes enlazadas y línea de tiempo de conflictos. |
-| Ingreso administrativo | Formulario de correo y contraseña, mensajes de error y acceso al panel. |
+| Ingreso administrativo | Formulario de correo y contraseña, mensajes de error, acceso al panel y modal «¿Olvidó su contraseña?» (en modo online solicita el enlace de recuperación por correo vía Brevo; en modo demostración mantiene la simulación). |
 | Crear cuenta | Formulario de registro (nombre, correo y contraseña) que crea una cuenta con rol Usuario e inicia la sesión. |
+| Restablecer contraseña | Accesible desde el enlace recibido por correo (`/restablecer?token=...`). Quita el token de la barra de direcciones apenas lo lee, valida y guarda la nueva contraseña y no inicia sesión automáticamente. |
 | Panel administrativo | Creación, edición y eliminación de armas, conflictos, países/facciones y referencias. Confirmación de guardado y ventana de confirmación al eliminar. |
 
 En Consultas, el botón **Descargar CSV** exporta el reporte de armas por país que está en pantalla como listado cruzado (una fila por arma con el país, su total, año promedio y tipos), en modo online o local, con un nombre de archivo según los filtros aplicados.
 
 La búsqueda ignora mayúsculas y tildes. Cuando no hay coincidencias, muestra un estado vacío con un botón para restablecer todos los filtros.
 
-La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
+La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro`, `/restablecer` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
 
 El menú principal adapta sus opciones según el rol de la sesión: sin sesión muestra **Iniciar sesión**; con sesión muestra el nombre y rol (`nombre · rol`) junto a **Cerrar sesión**, y habilita **Panel Admin** únicamente para cuentas con rol `Administrador` o `Administrador General`.
 
@@ -107,14 +108,13 @@ Ejemplo de respuesta (`{ success, data: { token, email, nombre, rol, expiresAt }
 **Limitaciones:**
 - El logout no invalida el token en el servidor: sigue siendo válido hasta que vence (30 minutos) y el frontend lo descarta de la memoria al cerrar sesión.
 - El límite de 5 intentos por IP cada 15 minutos cuenta todos los intentos, vive en memoria, se reinicia al reiniciar el backend (se desactiva con `NODE_ENV=test`) y en Vercel no se comparte entre instancias.
-- La recuperación y el restablecimiento de contraseña ya funcionan en el backend con Brevo (`POST /api/auth/recuperar` y `POST /api/auth/restablecer`), pero la página `/restablecer` del frontend y el modal actualizado se agregan en la siguiente tarea.
 - Cambiar la contraseña con la sesión iniciada, el correo de bienvenida y el aviso de contraseña cambiada todavía no están implementados; van en tareas posteriores.
 
 ### Correos con Brevo
 
 El backend envía correos transaccionales usando la API HTTP de Brevo (`POST https://api.brevo.com/v3/smtp/email`) sin librerías externas, mediante `fetch` nativo de Node.js y un tiempo máximo de 8 segundos:
 
-- **Correo de recuperación:** al solicitar `POST /api/auth/recuperar` para una cuenta activa, se genera un token aleatorio de 32 bytes (64 caracteres hexadecimales) y se envía un enlace a `URL_PUBLICA/restablecer?token=<token>`. La página `/restablecer` del frontend se agrega en la siguiente tarea.
+- **Correo de recuperación:** al solicitar `POST /api/auth/recuperar` desde el modal «¿Olvidó su contraseña?» para una cuenta activa, se genera un token aleatorio de 32 bytes (64 caracteres hexadecimales) y se envía un enlace a `URL_PUBLICA/restablecer?token=<token>`. Al abrirlo, la página `/restablecer` lee el token, lo quita de la barra de direcciones (`history.replaceState`) y permite definir una nueva contraseña sin iniciar sesión automáticamente.
 - **Seguridad del token:** en PostgreSQL solo se guarda el hash SHA-256 (`token_hash`), nunca el token en texto plano. Cada token vence en **30 minutos**, es de **un solo uso** e invalida los tokens anteriores sin usar de esa cuenta.
 - **Privacidad de la respuesta:** `POST /api/auth/recuperar` siempre responde `200` con el mismo mensaje genérico, exista o no el correo.
 - **Límites y entregabilidad:** el plan gratuito de Brevo permite hasta **300 correos al día** y, según el proveedor de destino, los mensajes pueden llegar a la carpeta de **spam**.
