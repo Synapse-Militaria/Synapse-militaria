@@ -9,6 +9,7 @@ const usuarios = require('./controllers/usuarioController');
 const registro = require('./controllers/registroController');
 const { firmarSubida } = require('./controllers/cloudinaryController');
 const recuperacion = require('./controllers/recuperacionController');
+const cuenta = require('./controllers/cuentaController');
 
 const app = express();
 const origenes = (process.env.FRONTEND_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173')
@@ -72,6 +73,8 @@ app.post('/api/auth/logout', auth.autenticar, auth.logout);
 const limitadorRecuperacion = crearLimitadorLogin();
 app.post('/api/auth/recuperar', limitadorRecuperacion, recuperacion.recuperar);
 app.post('/api/auth/restablecer', limitadorRecuperacion, recuperacion.restablecer);
+// Instancia propia del limitador para el cambio de contraseña con sesión iniciada.
+app.post('/api/auth/cambiar-password', crearLimitadorLogin(), auth.autenticar, cuenta.cambiarPassword);
 app.post('/api/multimedia/firma', auth.autenticar, requerirRol('Administrador General', 'Administrador'), firmarSubida);
 app.get('/api/reportes/armas-por-pais', reportes.armasPorPais);
 

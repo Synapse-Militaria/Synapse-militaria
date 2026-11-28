@@ -13,13 +13,14 @@ Enciclopedia de armamento histórico con React, Vite y Tailwind CSS. El frontend
 | Ingreso administrativo | Formulario de correo y contraseña, mensajes de error, acceso al panel y modal «¿Olvidó su contraseña?» (en modo online solicita el enlace de recuperación por correo vía Brevo; en modo demostración mantiene la simulación). |
 | Crear cuenta | Formulario de registro (nombre, correo y contraseña) que crea una cuenta con rol Usuario e inicia la sesión. |
 | Restablecer contraseña | Accesible desde el enlace recibido por correo (`/restablecer?token=...`). Quita el token de la barra de direcciones apenas lo lee, valida y guarda la nueva contraseña y no inicia sesión automáticamente. |
+| Mi cuenta | Accesible desde el menú con sesión iniciada (`/cuenta`). Muestra nombre, correo y rango de la cuenta, y permite cambiar la contraseña con conexión a la API. |
 | Panel administrativo | Creación, edición y eliminación de armas, conflictos, países/facciones y referencias. En el formulario de armas, subida de imágenes a Cloudinary con la API conectada (ver [Subir imágenes a Cloudinary](#subir-imágenes-a-cloudinary)). Pestaña **Soldados**, solo para el Administrador General, para ascender cuentas de Usuario a Administrador (ver [Cuentas y roles](#cuentas-y-roles)). Confirmación de guardado y ventana de confirmación al eliminar. |
 
 En Consultas, el botón **Descargar CSV** exporta el reporte de armas por país que está en pantalla como listado cruzado (una fila por arma con el país, su total, año promedio y tipos), en modo online o local, con un nombre de archivo según los filtros aplicados.
 
 La búsqueda ignora mayúsculas y tildes. Cuando no hay coincidencias, muestra un estado vacío con un botón para restablecer todos los filtros.
 
-La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro`, `/restablecer` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
+La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro`, `/restablecer`, `/cuenta` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
 
 El menú principal adapta sus opciones según el rol de la sesión: sin sesión muestra **Iniciar sesión**; con sesión muestra el nombre y rol (`nombre · rol`) junto a **Cerrar sesión**, y habilita **Panel Admin** únicamente para cuentas con rol `Administrador` o `Administrador General`.
 
@@ -62,6 +63,7 @@ El inicio de sesión (`POST /api/auth/login`) busca la cuenta activa (`cuenta_ac
 | `POST /api/auth/logout` | Requiere `Bearer <token>` | Cualquiera (cuenta activa) | Confirma el cierre de sesión para que el frontend descarte el token en memoria. |
 | `POST /api/auth/recuperar` | Sin token (con límite de intentos propio) | Ninguno | Genera un token de recuperación (guardado como hash SHA-256 con vigencia de 30 minutos) y envía el enlace por correo vía Brevo si la cuenta activa existe; responde siempre el mismo mensaje. |
 | `POST /api/auth/restablecer` | Sin token (comparte límite con recuperar) | Ninguno | Valida el token de recuperación y las reglas de contraseña, actualiza `password_hash` en una transacción e invalida los tokens pendientes de la cuenta. No inicia sesión automáticamente. |
+| `POST /api/auth/cambiar-password` | Requiere `Bearer <token>` (con límite de intentos propio) | Cualquiera (cuenta activa) | Verifica la contraseña actual, valida la nueva contra las reglas, actualiza `password_hash` en una transacción e invalida los tokens de recuperación pendientes de la cuenta. |
 | `POST /api/armas`, `PUT /api/armas/:id`, `DELETE /api/armas/:id` | Requiere `Bearer <token>` | Administrador General o Administrador | Creación, edición y eliminación de armas. |
 | `POST /api/paises`, `PUT /api/paises/:id`, `DELETE /api/paises/:id` | Requiere `Bearer <token>` | Administrador General o Administrador | Creación, edición y eliminación de países o facciones. |
 | `POST /api/conflictos`, `PUT /api/conflictos/:id`, `DELETE /api/conflictos/:id` | Requiere `Bearer <token>` | Administrador General o Administrador | Creación, edición y eliminación de conflictos. |
@@ -103,12 +105,15 @@ Ejemplo de respuesta (`{ success, data: { token, email, nombre, rol, expiresAt }
 | `400` | Datos inválidos en el login (correo o contraseña ausentes, no texto o fuera de largo) | `Ingresa un correo y una contraseña válidos.` |
 | `400` | Correo inválido en recuperación de contraseña | `Ingresa un correo electrónico válido.` |
 | `400` | Token mal formado, inexistente, vencido o ya usado en restablecer contraseña | `El enlace no es válido o ya venció. Solicita uno nuevo.` |
-| `400` | Contraseña nueva que no cumple las [reglas](#reglas-de-contraseña) en restablecer | `La contraseña debe tener entre 12 y 128 caracteres.`, `La contraseña no puede ser admin123.` o `La contraseña no puede contener la parte del correo antes de la @.` |
+| `400` | Contraseña actual o nueva ausente, vacía o que no es texto en cambiar contraseña | `Ingresa tu contraseña actual y la nueva.` |
+| `400` | Contraseña actual incorrecta en cambiar contraseña | `La contraseña actual no es correcta.` |
+| `400` | Contraseña nueva igual a la actual en cambiar contraseña | `La nueva contraseña debe ser distinta de la actual.` |
+| `400` | Contraseña nueva que no cumple las [reglas](#reglas-de-contraseña) en restablecer o cambiar contraseña | `La contraseña debe tener entre 12 y 128 caracteres.`, `La contraseña no puede ser admin123.` o `La contraseña no puede contener la parte del correo antes de la @.` |
 | `401` | Credenciales inválidas o cuenta inactiva en el login | `Credenciales inválidas. Acceso denegado.` |
 | `401` | Sesión vencida, token inválido o cuenta desactivada en rutas protegidas (incluida la firma de Cloudinary) | `La sesión venció. Inicia sesión nuevamente.` |
 | `403` | Rol sin permiso para modificar el catálogo o pedir la firma de Cloudinary | `No tienes permiso para esta acción.` |
-| `429` | Demasiados intentos en login, registro o recuperación/restablecimiento (incluye `Retry-After`) | `Demasiados intentos de ingreso. Inténtalo de nuevo en 15 minutos.` |
-| `503` | PostgreSQL no disponible en login, rutas protegidas, recuperación o restablecimiento | `Servicio de autenticación no disponible temporalmente.` |
+| `429` | Demasiados intentos en login, registro, recuperación/restablecimiento o cambio de contraseña (incluye `Retry-After`) | `Demasiados intentos de ingreso. Inténtalo de nuevo en 15 minutos.` |
+| `503` | PostgreSQL no disponible en login, rutas protegidas, recuperación, restablecimiento o cambio de contraseña | `Servicio de autenticación no disponible temporalmente.` |
 | `503` | Firma de Cloudinary sin `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` o `CLOUDINARY_API_SECRET`, o con un cloud name que tiene caracteres distintos de letras, números, `_` o `-` | `La subida de imágenes a Cloudinary no está configurada.` |
 
 **Configuración de `JWT_SECRET`:**
@@ -118,7 +123,8 @@ Ejemplo de respuesta (`{ success, data: { token, email, nombre, rol, expiresAt }
 **Limitaciones:**
 - El logout no invalida el token en el servidor: sigue siendo válido hasta que vence (30 minutos) y el frontend lo descarta de la memoria al cerrar sesión.
 - El límite de 5 intentos por IP cada 15 minutos cuenta todos los intentos, vive en memoria, se reinicia al reiniciar el backend (se desactiva con `NODE_ENV=test`) y en Vercel no se comparte entre instancias.
-- Cambiar la contraseña con la sesión iniciada, el correo de bienvenida y el aviso de contraseña cambiada todavía no están implementados; van en tareas posteriores.
+- Al cambiar la contraseña, los JWT ya emitidos siguen valiendo hasta que vencen (30 minutos), porque el logout no invalida tokens en el servidor.
+- El correo de bienvenida y el aviso de contraseña cambiada todavía no están implementados; van en tareas posteriores.
 
 ### Correos con Brevo
 
@@ -184,7 +190,7 @@ La tabla `favoritos` referencia `usuarios(id)` con `ON DELETE CASCADE`: al elimi
 
 ### Reglas de contraseña
 
-Las mismas reglas se aplican en el seed, en el registro público, al crear una cuenta en `POST /api/usuarios` y al restablecer la contraseña en `POST /api/auth/restablecer`:
+Las mismas reglas se aplican en el seed, en el registro público, al crear una cuenta en `POST /api/usuarios`, al restablecer la contraseña en `POST /api/auth/restablecer` y al cambiar la contraseña en `POST /api/auth/cambiar-password`:
 - Debe tener entre **12 y 128 caracteres**.
 - No puede ser `admin123`, sin importar mayúsculas.
 - No puede contener la parte del correo antes de la @, sin importar mayúsculas.

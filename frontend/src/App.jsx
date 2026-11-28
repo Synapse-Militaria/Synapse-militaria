@@ -6,6 +6,7 @@ import WeaponDetail from './pages/WeaponDetail'
 import AdminLogin from './pages/AdminLogin'
 import Register from './pages/Register'
 import ResetPassword from './pages/ResetPassword'
+import Account from './pages/Account'
 import { resolvePage, pageUrl } from './utils/recovery'
 import AdminDashboard from './pages/AdminDashboard'
 import QueryReports from './pages/QueryReports'
@@ -237,9 +238,10 @@ export default function App() {
       {page.view === 'encyclopedia' && <Encyclopedia key={pageUrl(page)} navigate={navigate} initialSearch={page.search} initialCategory={page.category} initialConflict={page.conflict} {...publicCatalog} />}
       {page.view === 'queries' && <QueryReports mode={mode} navigate={navigate} {...publicCatalog} />}
       {page.view === 'weapon' && <WeaponDetail key={page.id} id={page.id} navigate={navigate} mode={mode} {...(isAdmin ? catalog : publicCatalog)} />}
-      {(page.view === 'login' || (page.view === 'admin' && !session)) && <AdminLogin navigate={navigate} onLogin={handleLogin} onDemoLogin={handleDemoLogin} mode={mode} message={sessionMessage} />}
+      {(page.view === 'login' || ((page.view === 'admin' || page.view === 'account') && !session)) && <AdminLogin navigate={navigate} onLogin={handleLogin} onDemoLogin={handleDemoLogin} mode={mode} message={sessionMessage} />}
       {page.view === 'register' && <Register navigate={navigate} onRegister={handleRegister} mode={mode} />}
       {page.view === 'reset' && <ResetPassword key={page.token || 'sin-token'} token={page.token || ''} navigate={navigate} mode={mode} />}
+      {page.view === 'account' && session && <Account navigate={navigate} session={session} token={session.token} mode={mode} />}
       {page.view === 'admin' && session && !isAdmin && <main className="pt-32 px-6 text-center"><h1 className="font-heading text-3xl uppercase mb-6">Tu cuenta no tiene permisos de administración</h1><button className="text-primary underline" onClick={() => navigate({ view: 'home' })}>Volver al inicio</button></main>}
       {page.view === 'admin' && isAdmin && <AdminDashboard navigate={navigate} onLogout={handleLogout} {...catalog} onSave={saveRecord} onDelete={deleteRecord} mode={mode} token={session.token} rol={session.rol} />}
       {page.view === 'not-found' && <main className="pt-32 px-6 text-center"><h1 className="font-heading text-3xl uppercase mb-6">Página no encontrada</h1><button className="text-primary underline" onClick={() => navigate({ view: 'home' })}>Volver al inicio</button></main>}

@@ -22,6 +22,7 @@ export function resolvePage(pathname, search = '') {
   if (pathname === '/ingresar' || pathname === '/admin/login') return { view: 'login' }
   if (pathname === '/registro') return { view: 'register' }
   if (pathname === '/restablecer') return { view: 'reset', token: readResetToken(search) }
+  if (pathname === '/cuenta') return { view: 'account' }
   if (pathname === '/admin') return { view: 'admin' }
   return { view: 'not-found' }
 }
@@ -32,6 +33,7 @@ export function pageUrl(page) {
   if (page.view === 'login') return '/ingresar'
   if (page.view === 'register') return '/registro'
   if (page.view === 'reset') return '/restablecer'
+  if (page.view === 'account') return '/cuenta'
   if (page.view === 'admin') return '/admin'
   if (page.view === 'queries') return '/consultas'
   const params = new URLSearchParams()
@@ -45,4 +47,11 @@ export function validarNuevaPassword(password, confirmPassword) {
   if (!password || !confirmPassword) return 'Completa ambos campos de contraseña.'
   if (password !== confirmPassword) return 'Las contraseñas no coinciden.'
   return null
+}
+
+export function validarCambioPassword(passwordActual, passwordNueva, confirmarPassword) {
+  if (!passwordActual || !passwordNueva || !confirmarPassword) {
+    return 'Completa todos los campos de contraseña.'
+  }
+  return validarNuevaPassword(passwordNueva, confirmarPassword)
 }

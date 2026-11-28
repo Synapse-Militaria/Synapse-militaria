@@ -25,6 +25,11 @@ export default function Nav({
           <button onClick={() => navigate({ view: 'queries' })} className={`font-mono text-xs tracking-wider uppercase transition-colors ${page.view === 'queries' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}>Consultas</button>
           {hasSession ? <>
               {accountLabel && <span className="max-w-48 truncate font-mono text-xs text-secondary-foreground">{accountLabel}</span>}
+              <button onClick={() => navigate({
+            view: 'account'
+          })} className={`font-mono text-xs tracking-wider uppercase transition-colors ${page.view === 'account' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
+                Mi cuenta
+              </button>
               {isAdmin && <button onClick={() => navigate({
             view: 'admin'
           })} className={`font-mono text-xs tracking-wider uppercase transition-colors ${page.view === 'admin' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
@@ -64,6 +69,14 @@ export default function Nav({
           <button onClick={() => { navigate({ view: 'queries' }); setMobileOpen(false); }} className="font-mono text-xs tracking-wider text-left text-foreground uppercase">Consultas</button>
           {hasSession ? <>
               {accountLabel && <span className="max-w-full truncate font-mono text-xs text-secondary-foreground">{accountLabel}</span>}
+              <button onClick={() => {
+          navigate({
+            view: 'account'
+          });
+          setMobileOpen(false);
+        }} className="font-mono text-xs tracking-wider text-left text-foreground uppercase">
+                Mi cuenta
+              </button>
               {isAdmin && <button onClick={() => {
           navigate({
             view: 'admin'

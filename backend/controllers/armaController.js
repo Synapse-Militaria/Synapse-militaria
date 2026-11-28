@@ -370,6 +370,7 @@ module.exports = {
   errorHTTP,
   responderError,
   crearHash,
+  verificarPassword,
   completarArma,
   copiarEvento,
   ejecutarConTransaccion,
