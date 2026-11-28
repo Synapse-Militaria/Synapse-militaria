@@ -122,6 +122,11 @@ async function validarCatalogo({ weapons, countries, conflicts }) {
       if (!conflicto || !conflicto.armas_involucradas.includes(arma._id)) throw new Error(`Relación incompleta de conflictos en ${arma.nombre}.`);
     }
   }
+  for (const pais of countries) {
+    for (const { id_evento } of pais.papel_conflictos ?? []) {
+      if (!conflicts.some(conflicto => conflicto._id === String(id_evento))) throw new Error(`Conflicto inexistente en el papel de ${pais.nombre}.`);
+    }
+  }
   for (const conflicto of conflicts) {
     for (const id of conflicto.armas_involucradas) {
       const arma = weapons.find(item => item._id === id);

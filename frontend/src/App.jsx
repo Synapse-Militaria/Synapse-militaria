@@ -45,7 +45,10 @@ function makeId() {
 
 // Se actualizan también las copias extendidas descritas en el informe.
 function updateCatalog(catalog, collection, record) {
-  const item = normalizers[collection](record)
+  // El formulario de países no envía la historia: en modo demostración se conserva la que ya tenía.
+  // En modo online la API devuelve el documento completo, que tiene prioridad.
+  const previous = collection === 'countries' ? catalog.countries.find(r => r._id === String(record._id)) : null
+  const item = normalizers[collection](previous ? { historia: previous.historia, papel_conflictos: previous.papel_conflictos, fuentes: previous.fuentes, ...record } : record)
   const next = { ...catalog, [collection]: [...catalog[collection].filter(r => r._id !== item._id), item] }
   if (collection === 'countries') {
     next.weapons = next.weapons.map(w => w.pais_origen?.id_pais === item._id

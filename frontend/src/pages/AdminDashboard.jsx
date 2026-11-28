@@ -3,6 +3,7 @@ import { Modal } from '../components/Nav'
 import { request } from '../services/api'
 import { subirImagen, tiposImagenCloudinary } from '../services/cloudinary'
 import { ROL_GENERAL, rangoDe, puedeAscender, ordenarCuentas, filtrarCuentas, fechaCorta, solicitudAscenso } from '../services/soldados'
+import { avisoCodigoIso } from '../utils/mapa'
 
 const inputClass = 'w-full min-w-0 border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none'
 const primaryButton = 'bg-primary px-4 py-2.5 font-mono text-xs uppercase tracking-wider text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-wait disabled:opacity-50'
@@ -236,7 +237,20 @@ function ConflictForm({ record = {}, weapons, busy, onSubmit, onClose }) {
   )
 }
 
-function CountryForm({ record = {}, busy, onSubmit, onClose }) {
+// Aviso en vivo bajo el código ISO: si el país irá al mapa, si es un código histórico o si quedará en la
+// lista sin ubicación. Un código que ya usa otro país es un error y no deja guardar.
+function AvisoCodigo({ aviso, id }) {
+  if (!aviso) return <p id={id} className="mt-1.5 font-mono text-[11px] text-muted-foreground">Usa el código ISO de dos letras para ubicar el país en el mapa.</p>
+  if (aviso.tipo === 'repetido') return <p id={id} role="alert" className="mt-1.5 border border-accent bg-accent/20 px-2 py-1.5 text-xs text-accent-foreground">{aviso.texto}</p>
+  return <p id={id} role="status" className={`mt-1.5 flex items-center gap-2 text-xs ${aviso.tipo === 'mapa' ? 'text-green-400' : aviso.tipo === 'historico' ? 'text-primary' : 'text-muted-foreground'}`}>
+    {aviso.bandera && <img src={aviso.bandera} alt="" width={20} height={14} className="h-3.5 w-5 shrink-0 border border-border object-cover" />}
+    <span>{aviso.texto}</span>
+  </p>
+}
+
+export function CountryForm({ record = {}, countries = [], busy, onSubmit, onClose }) {
+  const [codigo, setCodigo] = useState(record.codigo_iso || '')
+  const aviso = avisoCodigoIso(codigo, countries, record._id)
   return (
     <form onSubmit={onSubmit}>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -244,12 +258,15 @@ function CountryForm({ record = {}, busy, onSubmit, onClose }) {
         <Select label="Tipo de facción" name="tipo_faccion" value={record.tipo_faccion || 'Estado'} required>
           {['Estado', 'Imperio', 'Alianza Militar'].map(type => <option key={type}>{type}</option>)}
         </Select>
-        <Field label="Código ISO" name="codigo_iso" value={record.codigo_iso} required pattern="[A-Za-z]{2,3}" maxLength={3} title="Use dos o tres letras, por ejemplo US o SU." placeholder="US" />
+        <div className="min-w-0">
+          <Field label="Código ISO" name="codigo_iso" value={record.codigo_iso} required pattern="[A-Za-z]{2,3}" maxLength={3} title="Use dos o tres letras, por ejemplo US o SU." placeholder="US" onChange={event => setCodigo(event.target.value)} aria-describedby="aviso-codigo-iso" aria-invalid={aviso?.tipo === 'repetido' || undefined} />
+          <AvisoCodigo aviso={aviso} id="aviso-codigo-iso" />
+        </div>
         <Field label="Año de fundación" name="anio_fundacion" type="number" value={record.anio_fundacion} required min={1} max={new Date().getFullYear()} step={1} />
         <Field label="Región" name="region" value={record.region} maxLength={200} placeholder="Ej. América del Sur" />
       </div>
       <div className="mt-4"><CheckBox label="Existe actualmente" name="existe_actualmente" checked={record.existe_actualmente ?? true} /></div>
-      <FormActions busy={busy} onClose={onClose} label="Guardar país / facción" />
+      <FormActions busy={busy} onClose={onClose} label="Guardar país / facción" submitDisabled={aviso?.tipo === 'repetido'} />
     </form>
   )
 }
@@ -444,6 +461,9 @@ export default function AdminDashboard({ navigate, onLogout, weapons = [], count
         result = { ...record, nombre_conflicto: value('nombre_conflicto'), fecha_inicio: start, fecha_fin: end || null, teatro_operaciones: value('teatro_operaciones'), conflicto_finalizado: data.has('conflicto_finalizado'), descripcion: value('descripcion'), facciones: value('facciones').split(/\r?\n/).map(item => item.trim()).filter(Boolean), armas_involucradas: data.getAll('weaponIds'), referencias: record.referencias || [] }
       } else if (collection === 'countries') {
         const code = value('codigo_iso').toUpperCase()
+        // Dos países con el mismo código abrirían el mismo /mapa/<codigo>.
+        const aviso = avisoCodigoIso(code, countries, record._id)
+        if (aviso?.tipo === 'repetido') throw new Error(aviso.texto)
         const bandera = code !== record.codigo_iso ? flagForIso(code) : record.bandera || flagForIso(code)
         result = { ...record, nombre: value('nombre'), tipo_faccion: value('tipo_faccion'), codigo_iso: code, bandera, region: value('region'), anio_fundacion: number('anio_fundacion'), existe_actualmente: data.has('existe_actualmente') }
       } else {
@@ -564,7 +584,7 @@ export default function AdminDashboard({ navigate, onLogout, weapons = [], count
         {deleting ? <div><p className="break-words text-sm text-secondary-foreground">¿Eliminar «{modalName}»? Esta acción no se puede deshacer.</p><div className="mt-6 flex flex-wrap justify-end gap-3"><button onClick={closeModal} disabled={busy} className={secondaryButton}>Cancelar</button><button onClick={remove} disabled={busy} className="border border-accent bg-accent/30 px-4 py-2.5 font-mono text-xs uppercase text-accent-foreground disabled:opacity-50">{busy ? 'Eliminando…' : 'Confirmar eliminación'}</button></div></div> : <>
           {modal.collection === 'weapons' && <WeaponForm record={modal.record} countries={countries} conflicts={conflicts} busy={busy} onSubmit={save} onClose={closeModal} uploadToken={mode === 'online' ? token : null} />}
           {modal.collection === 'conflicts' && <ConflictForm record={modal.record} weapons={weapons} busy={busy} onSubmit={save} onClose={closeModal} />}
-          {modal.collection === 'countries' && <CountryForm record={modal.record} busy={busy} onSubmit={save} onClose={closeModal} />}
+          {modal.collection === 'countries' && <CountryForm record={modal.record} countries={countries} busy={busy} onSubmit={save} onClose={closeModal} />}
           {modal.collection === 'references' && <ReferenceForm entry={modal.record} weapons={weapons} conflicts={conflicts} busy={busy} onSubmit={save} onClose={closeModal} />}
         </>}
       </Modal>}

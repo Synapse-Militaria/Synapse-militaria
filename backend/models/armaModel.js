@@ -75,6 +75,17 @@ armaSchema.index({ activo_en_catalogo: 1, tipo_arma: 1, anio_creacion: 1 });
 armaSchema.index({ 'pais_origen.id_pais': 1 });
 armaSchema.index({ 'eventos.id_evento': 1 });
 
+// Papel del país en un conflicto del catálogo (Eventos_Conflictos).
+const papelConflictoSchema = new mongoose.Schema({
+  id_evento: { type: mongoose.Schema.Types.ObjectId, ref: 'Conflicto', required: true },
+  papel: texto(true, 500),
+}, { _id: false });
+
+const fuenteSchema = new mongoose.Schema({
+  titulo: texto(true, 300),
+  url,
+}, { _id: false });
+
 const paisSchema = new mongoose.Schema({
   nombre: texto(true),
   tipo_faccion: { type: String, enum: ['Estado', 'Imperio', 'Alianza Militar'], default: 'Estado' },
@@ -83,6 +94,18 @@ const paisSchema = new mongoose.Schema({
   existe_actualmente: { type: Boolean, default: true },
   bandera: texto(),
   region: texto(),
+  // Opcionales: los países creados desde el panel no los tienen. `default: undefined` evita que
+  // Mongoose guarde arreglos vacíos en esos documentos.
+  historia: texto(false, 2000),
+  papel_conflictos: {
+    type: [papelConflictoSchema],
+    default: undefined,
+    validate: {
+      validator: papeles => !papeles || new Set(papeles.map(item => String(item.id_evento))).size === papeles.length,
+      message: 'Cada conflicto puede aparecer una sola vez en papel_conflictos.',
+    },
+  },
+  fuentes: { type: [fuenteSchema], default: undefined },
 }, { collection: 'Paises_Facciones', versionKey: false });
 
 const conflictoSchema = new mongoose.Schema({

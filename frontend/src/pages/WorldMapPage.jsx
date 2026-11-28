@@ -3,6 +3,7 @@ import WorldMap from '../components/WorldMap'
 import {
   ubicacionDe, armasDePais, conflictosDePais, aniosConflicto, urlBandera, etiquetaPin, nombreCorto,
   codigoRuta, paisPorCodigo, formatearCoordenadas, estadoCarga, saltaCarga, DURACION_CARGA,
+  PESTANAS_EXPEDIENTE, siguientePestana, papelesDePais, fuentesDePais, resumenPais,
 } from '../utils/mapa'
 
 const prefiereSinMovimiento = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
@@ -88,9 +89,9 @@ function BanderaGrande({ pais }) {
 }
 
 function Dato({ etiqueta, children }) {
-  return <div className="border-l-2 border-primary/40 pl-3">
+  return <div className="min-w-0 border-l-2 border-primary/40 pl-3">
     <dt className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">{etiqueta}</dt>
-    <dd className="mt-0.5 text-sm text-foreground">{children}</dd>
+    <dd className="mt-0.5 break-words text-sm text-foreground">{children}</dd>
   </div>
 }
 
@@ -102,13 +103,139 @@ function Seccion({ titulo, children }) {
 }
 
 const claseFila = 'flex w-full flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border border-transparent px-3 py-2 text-left hover:border-primary/40 hover:bg-muted'
+const SIN_REGISTRO = 'Sin registro'
 
-function Expediente({ pais, weapons, conflicts, navigate }) {
-  const titulo = useRef(null)
-  // Al abrir el expediente, el foco va al nombre del país.
-  useEffect(() => { titulo.current?.focus() }, [pais._id])
+// Pestañas del expediente (patrón de pestañas de WAI-ARIA con activación automática).
+function Pestanas({ activa, onCambiar }) {
+  const botones = useRef([])
+  function alPulsarTecla(event, indice) {
+    const siguiente = siguientePestana(indice, event.key)
+    if (siguiente === null) return
+    event.preventDefault()
+    onCambiar(PESTANAS_EXPEDIENTE[siguiente].id)
+    botones.current[siguiente]?.focus()
+  }
+  return <div role="tablist" aria-label="Secciones del expediente" className="flex flex-wrap border-t border-border px-3 sm:px-6">
+    {PESTANAS_EXPEDIENTE.map(({ id, etiqueta }, indice) => {
+      const seleccionada = id === activa
+      return <button
+        key={id}
+        ref={elemento => { botones.current[indice] = elemento }}
+        type="button"
+        role="tab"
+        id={`pestana-${id}`}
+        aria-selected={seleccionada}
+        aria-controls={`panel-${id}`}
+        tabIndex={seleccionada ? 0 : -1}
+        onClick={() => onCambiar(id)}
+        onKeyDown={event => alPulsarTecla(event, indice)}
+        className={`-mb-px border-b-2 px-2.5 py-3 font-mono text-[11px] uppercase tracking-wider transition-colors sm:px-4 sm:text-xs sm:tracking-widest ${seleccionada ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
+      >{etiqueta}</button>
+    })}
+  </div>
+}
+
+function Panel({ id, activa, children }) {
+  return <div role="tabpanel" id={`panel-${id}`} aria-labelledby={`pestana-${id}`} tabIndex={0} hidden={id !== activa} className="border-t border-border outline-none">
+    {children}
+  </div>
+}
+
+function PanelPais({ pais, weapons, conflicts, navigate }) {
+  const papeles = papelesDePais(pais, weapons, conflicts)
+  const fuentes = fuentesDePais(pais)
+  return <>
+    <dl className="grid grid-cols-1 gap-4 px-5 py-6 min-[420px]:grid-cols-2 sm:px-8 lg:grid-cols-4">
+      <Dato etiqueta="Tipo de facción">{pais.tipo_faccion || SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Región">{pais.region || SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Año de fundación">{pais.anio_fundacion ?? SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Existe actualmente">{pais.existe_actualmente === false ? 'No' : 'Sí'}</Dato>
+    </dl>
+    <Seccion titulo="Historia">
+      {pais.historia ? <p className="max-w-3xl leading-relaxed text-secondary-foreground">{pais.historia}</p> : <p className="text-sm text-muted-foreground">Sin historia registrada</p>}
+    </Seccion>
+    <Seccion titulo={`Papel en los conflictos (${papeles.length})`}>
+      {!papeles.length ? <p className="text-sm text-muted-foreground">Sin conflictos registrados para este país.</p> : <ul className="space-y-4">
+        {papeles.map(({ conflicto, papel }) => <li key={conflicto._id} className="border-l-2 border-primary/40 pl-3">
+          <button type="button" onClick={() => navigate({ view: 'encyclopedia', conflict: conflicto._id })} className="text-left hover:text-primary">
+            <span className="font-heading text-base font-semibold uppercase tracking-wide">{conflicto.nombre_conflicto}</span>
+            <span className="ml-2 font-mono text-xs text-muted-foreground">{aniosConflicto(conflicto)}</span>
+          </button>
+          <p className={`mt-1 text-sm ${papel ? 'text-secondary-foreground' : 'text-muted-foreground'}`}>{papel || 'Sin registro del papel de este país en este conflicto.'}</p>
+        </li>)}
+      </ul>}
+    </Seccion>
+    <Seccion titulo="Fuentes">
+      {!fuentes.length ? <p className="text-sm text-muted-foreground">Sin fuentes registradas</p> : <ul className="space-y-1.5 text-sm">
+        {fuentes.map((fuente, indice) => <li key={indice} className="break-words">
+          {fuente.url ? <a href={fuente.url} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-2 hover:underline">{fuente.titulo}</a> : <span className="text-secondary-foreground">{fuente.titulo}</span>}
+        </li>)}
+      </ul>}
+    </Seccion>
+  </>
+}
+
+function PanelArmas({ pais, weapons, conflicts, navigate }) {
   const armas = armasDePais(pais, weapons)
   const usados = conflictosDePais(pais, weapons, conflicts)
+  if (!armas.length) return <p className="px-5 py-6 text-sm text-secondary-foreground sm:px-8">Este país todavía no tiene armas registradas en el catálogo.</p>
+  return <>
+    <Seccion titulo={`Armas de origen (${armas.length})`}>
+      <ul className="space-y-1">
+        {armas.map(arma => <li key={arma._id}>
+          <button type="button" onClick={() => navigate({ view: 'weapon', id: arma.id })} className={claseFila}>
+            <span className="min-w-0 text-sm text-foreground">{arma.nombre}</span>
+            <span className="font-mono text-xs text-muted-foreground">{[arma.tipo_arma, arma.anio_creacion ?? 's. f.'].filter(Boolean).join(' · ')}</span>
+          </button>
+        </li>)}
+      </ul>
+    </Seccion>
+    <Seccion titulo={`Conflictos donde se usaron (${usados.length})`}>
+      {!usados.length ? <p className="text-sm text-muted-foreground">Sus armas no tienen conflictos registrados.</p> : <ul className="space-y-1">
+        {usados.map(({ conflicto, cantidadArmas }) => <li key={conflicto._id}>
+          <button type="button" onClick={() => navigate({ view: 'encyclopedia', conflict: conflicto._id })} className={claseFila}>
+            <span className="min-w-0 text-sm text-foreground">{conflicto.nombre_conflicto}</span>
+            <span className="font-mono text-xs text-muted-foreground">{aniosConflicto(conflicto)} · {cantidadArmas} {cantidadArmas === 1 ? 'arma' : 'armas'} de {pais.nombre}</span>
+          </button>
+        </li>)}
+      </ul>}
+    </Seccion>
+  </>
+}
+
+function EnlaceArma({ arma, navigate }) {
+  return <button type="button" onClick={() => navigate({ view: 'weapon', id: arma.id })} className="text-left text-primary underline-offset-2 hover:underline">{arma.nombre}</button>
+}
+
+function PanelInformacion({ pais, weapons, conflicts, navigate }) {
+  const resumen = resumenPais(pais, weapons, conflicts)
+  // Sin armas, todos los datos dicen "Sin registro".
+  const hay = resumen.totalArmas > 0
+  const guerra = conflicto => conflicto ? `${conflicto.nombre_conflicto} (${aniosConflicto(conflicto)})` : SIN_REGISTRO
+  const arma = item => item ? <><EnlaceArma arma={item} navigate={navigate} /> <span className="font-mono text-xs text-muted-foreground">({item.anio_creacion})</span></> : SIN_REGISTRO
+  return <div className="px-5 py-6 sm:px-8">
+    <p className="mb-5 border border-primary/30 bg-primary/5 px-3 py-2 font-mono text-[11px] uppercase tracking-widest text-primary">Datos calculados a partir del catálogo</p>
+    <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+      <Dato etiqueta="Última guerra registrada">{hay ? guerra(resumen.ultimaGuerra) : SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Primera guerra registrada">{hay ? guerra(resumen.primeraGuerra) : SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Total de armas">{hay ? resumen.totalArmas : SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Total de conflictos">{hay ? resumen.totalConflictos : SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Arma más antigua">{hay ? arma(resumen.armaMasAntigua) : SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Arma más reciente">{hay ? arma(resumen.armaMasReciente) : SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Armas por tipo">{hay ? resumen.armasPorTipo.map(({ tipo, cantidad }) => `${tipo}: ${cantidad}`).join(' · ') : SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Arma usada en más conflictos">{hay && resumen.armaMasConflictos ? <><EnlaceArma arma={resumen.armaMasConflictos.arma} navigate={navigate} /> <span className="font-mono text-xs text-muted-foreground">({resumen.armaMasConflictos.cantidad} {resumen.armaMasConflictos.cantidad === 1 ? 'conflicto' : 'conflictos'})</span></> : SIN_REGISTRO}</Dato>
+      <Dato etiqueta="Período cubierto">{hay && resumen.periodo ? (resumen.periodo.desde === resumen.periodo.hasta ? resumen.periodo.desde : `${resumen.periodo.desde}–${resumen.periodo.hasta}`) : SIN_REGISTRO}</Dato>
+    </dl>
+  </div>
+}
+
+export function Expediente({ pais, weapons, conflicts, navigate }) {
+  const titulo = useRef(null)
+  // La pestaña inicial es País; WorldMapPage monta un expediente nuevo (key) al cambiar de país.
+  const [pestana, setPestana] = useState('pais')
+  // Al abrir el expediente, el foco va al nombre del país.
+  useEffect(() => { titulo.current?.focus() }, [pais._id])
+  const datos = { pais, weapons, conflicts, navigate }
 
   return <main className="min-h-screen bg-background bg-grid pt-14 overflow-x-clip">
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
@@ -119,41 +246,17 @@ function Expediente({ pais, weapons, conflicts, navigate }) {
           <span>Expediente · {etiquetaPin(pais)}</span>
           <span aria-hidden="true" className="-rotate-2 border-2 border-accent px-2 py-0.5 font-semibold text-accent-foreground">Clasificado</span>
         </header>
-        <div className="grid gap-6 px-5 py-6 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:px-8">
+        <div className="flex flex-col gap-5 px-5 py-6 sm:flex-row sm:items-center sm:px-8">
           <BanderaGrande key={pais._id} pais={pais} />
           <div className="min-w-0">
             <p className="mb-1 font-mono text-xs uppercase tracking-widest text-primary">País / facción</p>
             <h1 ref={titulo} tabIndex={-1} className="break-words font-heading text-4xl font-bold uppercase tracking-tight outline-none sm:text-5xl">{pais.nombre}</h1>
-            <dl className="mt-5 grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 lg:grid-cols-4">
-              <Dato etiqueta="Tipo de facción">{pais.tipo_faccion || 'Sin registro'}</Dato>
-              <Dato etiqueta="Región">{pais.region || 'Sin registro'}</Dato>
-              <Dato etiqueta="Año de fundación">{pais.anio_fundacion ?? 'Sin registro'}</Dato>
-              <Dato etiqueta="Existe actualmente">{pais.existe_actualmente === false ? 'No' : 'Sí'}</Dato>
-            </dl>
           </div>
         </div>
-        {!armas.length ? <p className="border-t border-border px-5 py-6 text-sm text-secondary-foreground sm:px-8">Este país todavía no tiene armas registradas en el catálogo.</p> : <>
-          <Seccion titulo={`Armas de origen (${armas.length})`}>
-            <ul className="space-y-1">
-              {armas.map(arma => <li key={arma._id}>
-                <button type="button" onClick={() => navigate({ view: 'weapon', id: arma.id })} className={claseFila}>
-                  <span className="min-w-0 text-sm text-foreground">{arma.nombre}</span>
-                  <span className="font-mono text-xs text-muted-foreground">{[arma.tipo_arma, arma.anio_creacion ?? 's. f.'].filter(Boolean).join(' · ')}</span>
-                </button>
-              </li>)}
-            </ul>
-          </Seccion>
-          <Seccion titulo={`Conflictos donde se usaron (${usados.length})`}>
-            {!usados.length ? <p className="text-sm text-muted-foreground">Sus armas no tienen conflictos registrados.</p> : <ul className="space-y-1">
-              {usados.map(({ conflicto, cantidadArmas }) => <li key={conflicto._id}>
-                <button type="button" onClick={() => navigate({ view: 'encyclopedia', conflict: conflicto._id })} className={claseFila}>
-                  <span className="min-w-0 text-sm text-foreground">{conflicto.nombre_conflicto}</span>
-                  <span className="font-mono text-xs text-muted-foreground">{aniosConflicto(conflicto)} · {cantidadArmas} {cantidadArmas === 1 ? 'arma' : 'armas'} de {pais.nombre}</span>
-                </button>
-              </li>)}
-            </ul>}
-          </Seccion>
-        </>}
+        <Pestanas activa={pestana} onCambiar={setPestana} />
+        <Panel id="pais" activa={pestana}><PanelPais {...datos} /></Panel>
+        <Panel id="armas" activa={pestana}><PanelArmas {...datos} /></Panel>
+        <Panel id="informacion" activa={pestana}><PanelInformacion {...datos} /></Panel>
       </article>
     </div>
   </main>
@@ -194,7 +297,8 @@ export default function WorldMapPage({ navigate, weapons, countries, conflicts, 
 
   if (codigo) {
     const pais = paisPorCodigo(countries, codigo)
-    if (pais) return <Expediente pais={pais} weapons={weapons} conflicts={conflicts} navigate={navigate} />
+    // key: al entrar a otro país (por ejemplo, con Atrás o Adelante) el expediente vuelve a la pestaña País.
+    if (pais) return <Expediente key={pais._id} pais={pais} weapons={weapons} conflicts={conflicts} navigate={navigate} />
     return <NoEncontrado navigate={navigate} cargando={mode === 'loading'} />
   }
 

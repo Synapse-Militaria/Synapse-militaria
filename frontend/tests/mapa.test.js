@@ -7,9 +7,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import {
   UBICACIONES, TAMANO_PIN, ubicacionDe, armasDePais, conflictosDePais, aniosConflicto, urlBandera, etiquetaPin, nombreCorto,
   codigoRuta, paisPorCodigo, formatearCoordenadas, lineasCarga, estadoCarga, saltaCarga, DURACION_CARGA,
+  PESTANAS_EXPEDIENTE, siguientePestana, papelesDePais, fuentesDePais, resumenPais,
 } from '../src/utils/mapa.js'
 import { resolvePage, pageUrl } from '../src/utils/recovery.js'
-import { weapons, countries, conflicts } from '../src/data/mockData.js'
+import { weapons, countries, conflicts, normalizeCountry } from '../src/data/mockData.js'
 
 const require = createRequire(import.meta.url)
 
@@ -258,22 +259,228 @@ test('el expediente /mapa/su muestra los datos, las armas con su ficha y los con
 })
 
 test('los enlaces del expediente navegan a la ficha del arma y a la Enciclopedia filtrada por conflicto', async () => {
-  const { default: WorldMapPage } = await serverHooks.ssrLoadModule('/src/pages/WorldMapPage.jsx')
+  const { Expediente } = await serverHooks.ssrLoadModule('/src/pages/WorldMapPage.jsx')
   const hooks = simularHooks()
   const destinos = []
   const unionSovietica = countries.find(pais => pais.codigo_iso === 'SU')
-  const pagina = hooks.render(() => WorldMapPage({ weapons, countries, conflicts, navigate: destino => destinos.push(destino), codigo: 'su', mode: 'demo' }))
-  const expediente = pagina.type(pagina.props)
-  for (const boton of buscarTodos(expediente, nodo => nodo.type === 'button')) boton.props.onClick()
-  const [primero, ...resto] = destinos
-  assert.deepEqual(primero, { view: 'map' })
-  const armas = armasDePais(unionSovietica, weapons)
-  const usados = conflictosDePais(unionSovietica, weapons, conflicts)
-  assert.deepEqual(resto, [
-    ...armas.map(arma => ({ view: 'weapon', id: arma.id })),
-    ...usados.map(({ conflicto }) => ({ view: 'encyclopedia', conflict: conflicto._id })),
-  ])
+  const arbol = hooks.render(() => Expediente({ pais: unionSovietica, weapons, conflicts, navigate: destino => destinos.push(destino) }))
+  for (const boton of buscarTodos(arbol, nodo => nodo.type === 'button' && nodo.props.role !== 'tab')) boton.props.onClick()
+  hooks.limpiar()
+  assert.deepEqual(destinos[0], { view: 'map' })
+  const clave = destino => JSON.stringify(destino)
+  const visitados = new Set(destinos.map(clave))
+  for (const arma of armasDePais(unionSovietica, weapons)) assert.ok(visitados.has(clave({ view: 'weapon', id: arma.id })), arma.nombre)
+  for (const { conflicto } of conflictosDePais(unionSovietica, weapons, conflicts)) assert.ok(visitados.has(clave({ view: 'encyclopedia', conflict: conflicto._id })), conflicto.nombre_conflicto)
+  assert.ok(destinos.every(destino => ['map', 'weapon', 'encyclopedia'].includes(destino.view)))
 })
+
+// --- Expediente con pestañas País | Armas del país | Información ---
+
+const escapar = texto => String(texto).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#x27;')
+const pestanasDe = html => [...html.matchAll(/<button[^>]*role="tab"[^>]*>([^<]*)<\/button>/g)].map(([etiqueta, texto]) => ({
+  texto,
+  id: etiqueta.match(/id="([^"]*)"/)?.[1],
+  seleccionada: etiqueta.match(/aria-selected="(true|false)"/)?.[1] === 'true',
+  controla: etiqueta.match(/aria-controls="([^"]*)"/)?.[1],
+}))
+// Contenido de cada tabpanel por id (los paneles inactivos se renderizan con el atributo hidden).
+function panelesDe(html) {
+  const paneles = {}
+  const marcas = [...html.matchAll(/<div role="tabpanel" id="(panel-[a-z]+)"[^>]*>/g)]
+  marcas.forEach((marca, indice) => {
+    const fin = marcas[indice + 1]?.index ?? html.indexOf('</article>')
+    paneles[marca[1]] = { oculto: /\shidden=""/.test(marca[0]), html: html.slice(marca.index, fin) }
+  })
+  return paneles
+}
+const paisesDelMapa = countries.filter(pais => UBICACIONES[pais.codigo_iso])
+
+test('los 8 países del mapa tienen expediente con pestañas, historia, papel en cada conflicto, fuentes e información', async () => {
+  assert.deepEqual(paisesDelMapa.map(pais => pais.codigo_iso).sort(), Object.keys(UBICACIONES).sort())
+  const idsConflictos = new Set(conflicts.map(conflicto => conflicto._id))
+  for (const pais of paisesDelMapa) {
+    const html = await render({ codigo: codigoRuta(pais) })
+    const pestanas = pestanasDe(html)
+    assert.deepEqual(pestanas.map(pestana => pestana.texto), ['País', 'Armas del país', 'Información'], pais.nombre)
+    assert.deepEqual(pestanas.map(pestana => pestana.seleccionada), [true, false, false], pais.nombre)
+    assert.deepEqual(pestanas.map(pestana => pestana.controla), ['panel-pais', 'panel-armas', 'panel-informacion'])
+    assert.match(html, /role="tablist"/)
+    const paneles = panelesDe(html)
+    assert.deepEqual(Object.keys(paneles), ['panel-pais', 'panel-armas', 'panel-informacion'], pais.nombre)
+    assert.deepEqual(Object.values(paneles).map(panel => panel.oculto), [false, true, true], pais.nombre)
+
+    // País: historia, papel de cada conflicto y fuentes.
+    assert.ok(pais.historia.trim().split(/\s+/).length >= 80, `${pais.nombre}: historia`)
+    assert.ok(paneles['panel-pais'].html.includes(escapar(pais.historia)), `${pais.nombre}: historia visible`)
+    for (const { id_evento } of pais.papel_conflictos) assert.ok(idsConflictos.has(id_evento), `${pais.nombre}: ${id_evento}`)
+    const papeles = new Map(pais.papel_conflictos.map(item => [item.id_evento, item.papel]))
+    for (const { conflicto } of conflictosDePais(pais, weapons, conflicts)) {
+      const texto = papeles.get(conflicto._id) ?? 'Sin registro del papel de este país en este conflicto.'
+      assert.ok(paneles['panel-pais'].html.includes(escapar(conflicto.nombre_conflicto)), `${pais.nombre}: ${conflicto.nombre_conflicto}`)
+      assert.ok(paneles['panel-pais'].html.includes(escapar(texto)), `${pais.nombre}: papel en ${conflicto.nombre_conflicto}`)
+    }
+    assert.ok(pais.fuentes.length >= 1, `${pais.nombre}: fuentes`)
+    assert.match(paneles['panel-pais'].html, /<a href="https:\/\/es\.wikipedia\.org\/wiki\/[^"]+" target="_blank" rel="noopener noreferrer"/)
+
+    // Armas del país: el contenido de siempre.
+    assert.ok(paneles['panel-armas'].html.includes(`Armas de origen (${armasDePais(pais, weapons).length})`), pais.nombre)
+
+    // Información: calculada a partir del catálogo.
+    const resumen = resumenPais(pais, weapons, conflicts)
+    const info = paneles['panel-informacion'].html
+    assert.ok(info.includes('Datos calculados a partir del catálogo'))
+    assert.ok(info.includes(escapar(`${resumen.ultimaGuerra.nombre_conflicto} (${aniosConflicto(resumen.ultimaGuerra)})`)), `${pais.nombre}: última guerra`)
+    assert.ok(info.includes(escapar(`${resumen.primeraGuerra.nombre_conflicto} (${aniosConflicto(resumen.primeraGuerra)})`)), `${pais.nombre}: primera guerra`)
+  }
+})
+
+test('la URSS y Estados Unidos muestran su historia, su papel en cada guerra y su primera y última guerra', async () => {
+  const urss = panelesDe(await render({ codigo: 'su' }))
+  assert.ok(urss['panel-pais'].html.includes('La Unión Soviética se fundó en 1922'))
+  assert.ok(urss['panel-pais'].html.includes('principal fuente extranjera de armamento de la República'))
+  assert.ok(urss['panel-pais'].html.includes('Intervino militarmente en diciembre de 1979'))
+  assert.ok(urss['panel-informacion'].html.includes('Guerra Soviético-Afgana (1979–1989)'))
+  assert.ok(urss['panel-informacion'].html.includes('Guerra Civil Española (1936–1939)'))
+  assert.ok(urss['panel-informacion'].html.includes('Mosin-Nagant M91/30'))
+
+  const eeuu = panelesDe(await render({ codigo: 'us' }))
+  assert.ok(eeuu['panel-pais'].html.includes('Estados Unidos proclamó su independencia'))
+  assert.ok(eeuu['panel-pais'].html.includes('Encabezó la coalición internacional'))
+  assert.ok(eeuu['panel-informacion'].html.includes('Guerra del Golfo (1990–1991)'))
+  assert.ok(eeuu['panel-informacion'].html.includes('Primera Guerra Mundial (1914–1918)'))
+})
+
+test('un país sin historia ni armas muestra los avisos y un conflicto sin papel muestra el suyo', async () => {
+  const vacio = { _id: 'p-vacio', nombre: 'Facción de prueba', codigo_iso: 'ZZ', tipo_faccion: 'Estado', region: '', anio_fundacion: null, existe_actualmente: false, historia: '', papel_conflictos: [], fuentes: [] }
+  const paneles = panelesDe(await render({ countries: [...countries, vacio], codigo: 'zz' }))
+  assert.ok(paneles['panel-pais'].html.includes('Sin historia registrada'))
+  assert.ok(paneles['panel-pais'].html.includes('Sin fuentes registradas'))
+  assert.ok(paneles['panel-armas'].html.includes('Este país todavía no tiene armas registradas en el catálogo.'))
+  // Sin armas, los 9 datos de Información dicen "Sin registro".
+  assert.equal([...paneles['panel-informacion'].html.matchAll(/<dd[^>]*>Sin registro<\/dd>/g)].length, 9)
+
+  const urss = countries.find(pais => pais.codigo_iso === 'SU')
+  const sinPapeles = { ...urss, papel_conflictos: urss.papel_conflictos.filter(item => item.id_evento.endsWith('204')) }
+  const parcial = panelesDe(await render({ countries: countries.map(pais => pais._id === urss._id ? sinPapeles : pais), codigo: 'su' }))
+  assert.equal([...parcial['panel-pais'].html.matchAll(/Sin registro del papel de este país en este conflicto\./g)].length, conflictosDePais(urss, weapons, conflicts).length - 1)
+})
+
+test('las pestañas se recorren con flechas, Inicio y Fin, mueven el foco y cambian el panel visible', async () => {
+  const { Expediente } = await serverHooks.ssrLoadModule('/src/pages/WorldMapPage.jsx')
+  const hooks = simularHooks()
+  const pais = countries.find(item => item.codigo_iso === 'US')
+  let enfocada = null
+  const dibujar = () => hooks.render(() => {
+    const arbol = Expediente({ pais, weapons, conflicts, navigate: () => {} })
+    const [pestanas] = buscarTodos(arbol, nodo => nodo.type?.name === 'Pestanas')
+    const lista = pestanas.type(pestanas.props)
+    const botones = [lista.props.children].flat()
+    botones.forEach((boton, indice) => (boton.props.ref ?? boton.ref)?.({ focus: () => { enfocada = indice } }))
+    const paneles = buscarTodos(arbol, nodo => nodo.type?.name === 'Panel').map(panel => panel.type(panel.props))
+    return { botones, paneles }
+  })
+  const estado = ({ botones, paneles }) => ({
+    seleccionadas: botones.map(boton => boton.props['aria-selected']),
+    tabIndex: botones.map(boton => boton.props.tabIndex),
+    visibles: paneles.filter(panel => !panel.props.hidden).map(panel => panel.props.id),
+  })
+  let vista = dibujar()
+  assert.deepEqual(estado(vista), { seleccionadas: [true, false, false], tabIndex: [0, -1, -1], visibles: ['panel-pais'] })
+  const pulsar = (indice, key) => {
+    let prevenido = false
+    vista.botones[indice].props.onKeyDown({ key, preventDefault: () => { prevenido = true } })
+    vista = dibujar()
+    return prevenido
+  }
+  assert.equal(pulsar(0, 'ArrowRight'), true)
+  assert.deepEqual(estado(vista).visibles, ['panel-armas'])
+  assert.equal(enfocada, 1)
+  pulsar(1, 'End')
+  assert.deepEqual(estado(vista), { seleccionadas: [false, false, true], tabIndex: [-1, -1, 0], visibles: ['panel-informacion'] })
+  assert.equal(enfocada, 2)
+  pulsar(2, 'ArrowRight')
+  assert.deepEqual(estado(vista).visibles, ['panel-pais'], 'la flecha derecha vuelve al principio')
+  pulsar(0, 'ArrowLeft')
+  assert.deepEqual(estado(vista).visibles, ['panel-informacion'], 'la flecha izquierda va al final')
+  pulsar(2, 'Home')
+  assert.deepEqual(estado(vista).visibles, ['panel-pais'])
+  assert.equal(pulsar(0, 'a'), false, 'otras teclas no hacen nada')
+  vista.botones[1].props.onClick()
+  vista = dibujar()
+  assert.deepEqual(estado(vista).visibles, ['panel-armas'])
+  hooks.limpiar()
+})
+
+test('al entrar a otro país el expediente se vuelve a montar y empieza en la pestaña País', async () => {
+  const { default: WorldMapPage } = await serverHooks.ssrLoadModule('/src/pages/WorldMapPage.jsx')
+  const hooks = simularHooks()
+  const elemento = codigo => hooks.render(() => WorldMapPage({ weapons, countries, conflicts, navigate: () => {}, codigo, mode: 'demo' }))
+  const urss = elemento('su')
+  const eeuu = elemento('us')
+  hooks.limpiar()
+  assert.equal(urss.type.name, 'Expediente')
+  assert.equal(urss.key, countries.find(pais => pais.codigo_iso === 'SU')._id)
+  assert.equal(eeuu.key, countries.find(pais => pais.codigo_iso === 'US')._id)
+})
+
+test('normalizeCountry conserva historia, papel_conflictos y fuentes de la API y de los datos locales', () => {
+  const api = normalizeCountry({
+    _id: { $oid: '6713f1a0c9d8e20015a4b002' }, nombre: 'Unión Soviética', codigo_iso: 'SU',
+    historia: 'Texto de prueba.',
+    papel_conflictos: [{ id_evento: { $oid: '6713f1a0c9d8e20015a4b204' }, papel: 'Papel de prueba.' }, { id_evento: '', papel: 'sin conflicto' }],
+    fuentes: [{ titulo: 'Fuente de prueba', url: 'https://es.wikipedia.org/wiki/Prueba' }, { url: 'https://sin-titulo.example' }],
+  })
+  assert.equal(api.historia, 'Texto de prueba.')
+  assert.deepEqual(api.papel_conflictos, [{ id_evento: '6713f1a0c9d8e20015a4b204', papel: 'Papel de prueba.' }])
+  assert.deepEqual(api.fuentes, [{ titulo: 'Fuente de prueba', url: 'https://es.wikipedia.org/wiki/Prueba' }])
+  const sinCampos = normalizeCountry({ _id: 'x', nombre: 'Sin datos' })
+  assert.deepEqual([sinCampos.historia, sinCampos.papel_conflictos, sinCampos.fuentes], ['', [], []])
+  for (const pais of paisesDelMapa) {
+    assert.ok(pais.historia && pais.papel_conflictos.length && pais.fuentes.length, pais.nombre)
+    assert.deepEqual(normalizeCountry(pais).papel_conflictos, pais.papel_conflictos)
+  }
+})
+
+test('el formulario de países no envía la historia a la API', async () => {
+  const { toDocument } = await server.ssrLoadModule('/src/services/api.js')
+  const documento = toDocument(countries.find(pais => pais.codigo_iso === 'SU'))
+  for (const campo of ['historia', 'papel_conflictos', 'fuentes']) assert.ok(!(campo in documento), campo)
+})
+
+test('siguientePestana, papelesDePais, fuentesDePais y resumenPais', () => {
+  assert.deepEqual(PESTANAS_EXPEDIENTE.map(pestana => pestana.etiqueta), ['País', 'Armas del país', 'Información'])
+  assert.equal(siguientePestana(0, 'ArrowRight'), 1)
+  assert.equal(siguientePestana(2, 'ArrowRight'), 0)
+  assert.equal(siguientePestana(0, 'ArrowLeft'), 2)
+  assert.equal(siguientePestana(1, 'Home'), 0)
+  assert.equal(siguientePestana(0, 'End'), 2)
+  assert.equal(siguientePestana(0, 'Enter'), null)
+
+  const paisConPapeles = { ...pais, papel_conflictos: [{ id_evento: 'c1', papel: 'Papel en 1950.' }, { id_evento: 'c4', papel: 'Papel sin armas del país.' }, { id_evento: 'c9', papel: 'Conflicto que no existe.' }] }
+  const papeles = papelesDePais(paisConPapeles, listaArmas, listaConflictos)
+  assert.deepEqual(papeles.map(({ conflicto, papel }) => [conflicto._id, papel]), [
+    ['c4', 'Papel sin armas del país.'], ['c2', null], ['c1', 'Papel en 1950.'], ['c3', null],
+  ])
+
+  assert.deepEqual(fuentesDePais({ fuentes: [{ titulo: 'A', url: 'https://a.example' }, { titulo: 'B', url: '/local' }, { titulo: '', url: 'https://c.example' }] }), [
+    { titulo: 'A', url: 'https://a.example' }, { titulo: 'B', url: null },
+  ])
+  assert.deepEqual(fuentesDePais({}), [])
+
+  const resumen = resumenPais(pais, listaArmas, listaConflictos)
+  assert.equal(resumen.totalArmas, 3)
+  assert.equal(resumen.totalConflictos, 3)
+  assert.equal(resumen.ultimaGuerra._id, 'c3', 'sin fecha de fin usa el año de inicio (1960)')
+  assert.equal(resumen.primeraGuerra._id, 'c2')
+  assert.equal(resumen.armaMasAntigua._id, 'b')
+  assert.equal(resumen.armaMasReciente._id, 'a', 'el arma sin año no cuenta como la más reciente')
+  assert.deepEqual(resumen.armaMasConflictos, { arma: listaArmas[0], cantidad: 2 })
+  assert.deepEqual(resumen.periodo, { desde: 1939, hasta: 1960 })
+
+  const vacio = resumenPais({ _id: 'nadie' }, listaArmas, listaConflictos)
+  assert.deepEqual(vacio, { totalArmas: 0, totalConflictos: 0, ultimaGuerra: null, primeraGuerra: null, armaMasAntigua: null, armaMasReciente: null, armasPorTipo: [], armaMasConflictos: null, periodo: null })
+})
+
 
 test('un código desconocido muestra País no encontrado con un botón para volver al mapa', async () => {
   const pagina = await render({ codigo: 'xx' })
@@ -379,4 +586,170 @@ test('la carga del expediente se salta con clic, Enter o Escape, termina sola a 
   assert.equal(sola.abiertos(), 1)
   sola.escuchas.keydown?.({ key: 'Escape', preventDefault() {} })
   assert.equal(sola.abiertos(), 1, 'saltar después de terminar no vuelve a abrir')
+})
+
+// --- Países creados desde el panel: ubicación automática por código ISO ---
+
+const { CODIGOS_ISO, CODIGOS_HISTORICOS, IDS_MAPA_110M } = await import('../src/utils/codigosIso.js')
+const { ubicacionDe: ubicar, distribuirPines, construirGeometria, avisoCodigoIso, UBICACIONES: FIJAS } = await import('../src/utils/mapa.js')
+const { normalizeWeapon } = await import('../src/data/mockData.js')
+
+let geometriaReal
+async function geometria() {
+  geometriaReal ??= (async () => {
+    const d3 = await server.ssrLoadModule('d3-geo')
+    const topojson = await server.ssrLoadModule('topojson-client')
+    const atlas = require('world-atlas/countries-110m.json')
+    return { d3, topojson, atlas, datos: construirGeometria(d3, topojson, atlas) }
+  })()
+  return geometriaReal
+}
+const paisNuevo = (codigo_iso, nombre, extra = {}) => normalizeCountry({ _id: `p-${codigo_iso.toLowerCase()}`, nombre, codigo_iso, tipo_faccion: 'Estado', region: '', anio_fundacion: null, ...extra })
+const chile = paisNuevo('CL', 'Chile', { region: 'América del Sur', anio_fundacion: 1818 })
+const golfo = conflicts.find(conflicto => conflicto.nombre_conflicto === 'Guerra del Golfo')
+const fusilChileno = normalizeWeapon({ _id: 'a-cl', nombre: 'Fusil de prueba chileno', tipo_arma: 'Rifle', anio_creacion: 1990, pais_origen: { id_pais: chile._id, nombre: 'Chile' }, eventos: [{ id_evento: golfo._id, nombre_conflicto: golfo.nombre_conflicto, fecha_inicio: golfo.fecha_inicio, fecha_fin: golfo.fecha_fin }] })
+
+test('la tabla ISO tiene los 249 códigos, numéricos únicos y verificados contra CLDR y world-atlas', () => {
+  const entradas = Object.entries(CODIGOS_ISO)
+  assert.equal(entradas.length, 249)
+  const numericos = entradas.map(([, { numerico }]) => numerico)
+  assert.equal(new Set(numericos).size, numericos.length, 'numéricos únicos')
+  for (const [alfa, { nombre, numerico }] of entradas) {
+    assert.match(alfa, /^[A-Z]{2}$/)
+    assert.match(numerico, /^\d{3}$/, alfa)
+    assert.ok(nombre, alfa)
+    // CLDR (Intl de Node) convierte el código numérico en su alfa-2.
+    assert.equal(Intl.getCanonicalLocales(`und-${numerico}`)[0], `und-${alfa}`, `${alfa} ${numerico}`)
+  }
+  const atlas = require('world-atlas/countries-110m.json')
+  const conId = atlas.objects.countries.geometries.filter(forma => forma.id !== undefined)
+  assert.deepEqual([...IDS_MAPA_110M].sort(), conId.map(forma => forma.id).sort(), 'IDS_MAPA_110M coincide con world-atlas')
+  for (const forma of conId) assert.ok(numericos.includes(forma.id), `${forma.id} ${forma.properties.name}`)
+  const nombreEnAtlas = alfa => conId.find(forma => forma.id === CODIGOS_ISO[alfa].numerico)?.properties.name
+  assert.deepEqual(['CL', 'NL', 'IT', 'AR', 'CN', 'RU', 'DE'].map(nombreEnAtlas), ['Chile', 'Netherlands', 'Italy', 'Argentina', 'China', 'Russia', 'Germany'])
+  assert.equal(CODIGOS_ISO.DE.numerico, '276')
+  assert.deepEqual(Object.keys(CODIGOS_HISTORICOS).sort(), ['CS', 'DD', 'SU', 'YU'])
+  for (const [codigo, { coordenadas }] of Object.entries(CODIGOS_HISTORICOS)) {
+    assert.ok(!(codigo in CODIGOS_ISO), codigo)
+    assert.ok(Math.abs(coordenadas[0]) <= 180 && Math.abs(coordenadas[1]) <= 90, codigo)
+  }
+})
+
+test('ubicacionDe ubica CL y NL por su forma, YU en su capital y descarta XX y los micro-Estados', async () => {
+  const { d3, topojson, atlas, datos } = await geometria()
+  // Los 8 del mapa no cambian: mismas coordenadas y desplazamientos de UBICACIONES.
+  for (const codigo of Object.keys(FIJAS)) assert.equal(ubicar({ codigo_iso: codigo }, datos), FIJAS[codigo], codigo)
+
+  const ubicacionChile = ubicar(chile, datos)
+  assert.equal(ubicacionChile.idNumerico, '152')
+  assert.equal(ubicacionChile.pin, null)
+  const formaChile = topojson.feature(atlas, atlas.objects.countries.geometries.find(forma => forma.id === '152'))
+  assert.ok(d3.geoContains(formaChile, ubicacionChile.coordenadas), 'el centroide de Chile cae dentro de su territorio')
+  const [longitud, latitud] = ubicacionChile.coordenadas
+  assert.ok(longitud > -76 && longitud < -66 && latitud > -56 && latitud < -17, 'en el territorio continental')
+  // Antes de cargar la geometría ya cuenta como ubicado, sin coordenadas todavía.
+  assert.deepEqual(ubicar(chile), { coordenadas: null, idNumerico: '152', pin: null })
+
+  assert.equal(ubicar({ codigo_iso: 'nl' }, datos).idNumerico, '528')
+  assert.deepEqual(ubicar({ codigo_iso: 'YU' }, datos), { coordenadas: CODIGOS_HISTORICOS.YU.coordenadas, idNumerico: null, pin: null, historico: true })
+  assert.equal(ubicar({ codigo_iso: 'XX' }, datos), null)
+  assert.ok(CODIGOS_ISO.MC && !IDS_MAPA_110M.has(CODIGOS_ISO.MC.numerico), 'Mónaco no tiene forma en 110m')
+  assert.equal(ubicar({ codigo_iso: 'MC' }, datos), null)
+})
+
+test('un país nuevo (Chile, con un arma de prueba) aparece con pin y bandera y abre su expediente en /mapa/cl', async () => {
+  const { datos } = await geometria()
+  const { MapaListo } = await server.ssrLoadModule('/src/components/WorldMap.jsx')
+  const mapa = renderToStaticMarkup(createElement(MapaListo, { datos, paises: [...countries, chile], onSeleccionar: () => {}, ancho: 1280 }))
+  assert.match(mapa, /<button[^>]*aria-label="Chile"[^>]*data-pin="bandera"/)
+  assert.ok(mapa.includes('src="https://flagcdn.com/w80/cl.png"'))
+  // 7 formas de los 8 (la URSS no pinta territorio) más la de Chile.
+  assert.equal([...mapa.matchAll(/fill-primary\/35/g)].length, 8)
+
+  const pagina = await render({ countries: [...countries, chile], weapons: [...weapons, fusilChileno] })
+  assert.ok(pagina.includes('Países en el mapa: 9'))
+  assert.ok(pagina.includes('title="Chile"'), 'Chile está en la fila de botones del celular')
+  assert.ok(!pagina.includes('sin ubicación en el mapa'))
+
+  assert.deepEqual(resolvePage('/mapa/cl'), { view: 'map', codigo: 'cl' })
+  assert.equal(pageUrl({ view: 'map', codigo: codigoRuta(chile) }), '/mapa/cl')
+  const expediente = await render({ countries: [...countries, chile], weapons: [...weapons, fusilChileno], codigo: 'cl' })
+  const paneles = panelesDe(expediente)
+  assert.match(expediente, /<h1 tabindex="-1"[^>]*>Chile<\/h1>/)
+  assert.ok(expediente.includes('src="https://flagcdn.com/w320/cl.png"'))
+  assert.deepEqual(pestanasDe(expediente).map(pestana => pestana.texto), ['País', 'Armas del país', 'Información'])
+  assert.ok(paneles['panel-pais'].html.includes('Sin historia registrada'))
+  assert.ok(paneles['panel-pais'].html.includes('América del Sur'))
+  assert.ok(paneles['panel-pais'].html.includes('Sin registro del papel de este país en este conflicto.'))
+  assert.ok(paneles['panel-armas'].html.includes('Armas de origen (1)'))
+  assert.ok(paneles['panel-armas'].html.includes('Fusil de prueba chileno'))
+  assert.ok(paneles['panel-armas'].html.includes('Conflictos donde se usaron (1)'))
+  assert.ok(paneles['panel-informacion'].html.includes('Guerra del Golfo (1990–1991)'))
+})
+
+test('el aviso del código ISO distingue mapa, histórico y sin ubicación, y bloquea un código repetido', async () => {
+  const chileAviso = avisoCodigoIso('cl', countries)
+  assert.deepEqual(chileAviso, { tipo: 'mapa', nombre: 'Chile', bandera: 'https://flagcdn.com/w20/cl.png', texto: '✓ Se ubicará en el mapa: Chile' })
+  assert.deepEqual(avisoCodigoIso('YU', countries), { tipo: 'historico', texto: 'Código histórico: se marcará en su capital' })
+  for (const codigo of ['XX', 'MC', 'ABC']) {
+    assert.deepEqual(avisoCodigoIso(codigo, countries), { tipo: 'sin', texto: 'Este código no está en el mapa: el país aparecerá en la lista sin ubicación' }, codigo)
+  }
+  assert.equal(avisoCodigoIso('', countries), null)
+  const estadosUnidos = countries.find(pais => pais.codigo_iso === 'US')
+  assert.equal(avisoCodigoIso('us', countries, 'otro-pais').tipo, 'repetido')
+  assert.match(avisoCodigoIso('us', countries, 'otro-pais').texto, /ya lo usa Estados Unidos/)
+  assert.equal(avisoCodigoIso('US', countries, estadosUnidos._id).tipo, 'mapa', 'editar el mismo país no es un código repetido')
+
+  const { CountryForm } = await server.ssrLoadModule('/src/pages/AdminDashboard.jsx')
+  const formulario = record => renderToStaticMarkup(createElement(CountryForm, { record, countries, busy: false, onSubmit: () => {}, onClose: () => {} }))
+  const conChile = formulario({ codigo_iso: 'CL' })
+  assert.ok(conChile.includes('✓ Se ubicará en el mapa: Chile'))
+  assert.ok(conChile.includes('src="https://flagcdn.com/w20/cl.png"'))
+  assert.ok(formulario({ codigo_iso: 'YU' }).includes('Código histórico: se marcará en su capital'))
+  assert.ok(formulario({ codigo_iso: 'XX' }).includes('Este código no está en el mapa: el país aparecerá en la lista sin ubicación'))
+  const enviar = html => html.match(/<button type="submit"[^>]*>/)[0]
+  assert.ok(!enviar(conChile).includes('disabled=""'), 'los avisos no bloquean el guardado')
+  const repetido = formulario({ _id: 'nuevo', codigo_iso: 'US' })
+  assert.match(repetido, /role="alert"[^>]*>El código US ya lo usa Estados Unidos/)
+  assert.ok(enviar(repetido).includes('disabled=""'), 'un código repetido no deja guardar')
+  assert.ok(!enviar(formulario({ ...estadosUnidos })).includes('disabled=""'))
+})
+
+test('los pines de los 8 más Países Bajos, Italia, Chile, Argentina, China y Rusia no se tapan entre 320 y 1920 px', async () => {
+  const { datos } = await geometria()
+  const extra = [['NL', 'Países Bajos'], ['IT', 'Italia'], ['CL', 'Chile'], ['AR', 'Argentina'], ['CN', 'China'], ['RU', 'Rusia']].map(([codigo, nombre]) => paisNuevo(codigo, nombre))
+  const paises = [...paisesDelMapa, ...extra]
+  const sinLugar = new Map()
+  for (let ancho = 320; ancho <= 1920; ancho += 5) {
+    const escala = ancho / 960
+    const puntos = paises.map(pais => {
+      const ubicacion = ubicar(pais, datos)
+      const [x, y] = datos.proyectar(ubicacion.coordenadas)
+      return { id: pais._id, codigo: pais.codigo_iso, x: x * escala, y: y * escala, fijo: ubicacion.pin ?? null }
+    })
+    const desplazamientos = distribuirPines(puntos, { ancho, alto: datos.alto * escala })
+    const colocados = []
+    for (const punto of puntos) {
+      const desplazamiento = desplazamientos.get(punto.id)
+      if (punto.fijo) assert.deepEqual(desplazamiento, punto.fijo, `${ancho}px: ${punto.codigo} conserva su desplazamiento fijo`)
+      if (!desplazamiento) { sinLugar.set(punto.codigo, [...(sinLugar.get(punto.codigo) ?? []), ancho]); continue }
+      const centro = { codigo: punto.codigo, x: punto.x + desplazamiento[0], y: punto.y + desplazamiento[1] }
+      assert.ok(centro.x - TAMANO_PIN / 2 >= 0 && centro.x + TAMANO_PIN / 2 <= ancho, `${ancho}px: ${punto.codigo} se sale`)
+      for (const otro of colocados) {
+        assert.ok(Math.max(Math.abs(centro.x - otro.x), Math.abs(centro.y - otro.y)) >= TAMANO_PIN, `${ancho}px: ${punto.codigo} tapa a ${otro.codigo}`)
+      }
+      colocados.push(centro)
+    }
+  }
+  // Los 8 fijos siempre tienen pin; si un pin nuevo no cabe, su punto sigue siendo un botón y el país
+  // está en la fila del celular.
+  for (const codigo of Object.keys(FIJAS)) assert.ok(!sinLugar.has(codigo), codigo)
+  const { MapaListo } = await server.ssrLoadModule('/src/components/WorldMap.jsx')
+  const pagina = await render({ countries: paises })
+  for (const [codigo, anchos] of sinLugar) {
+    const pais = extra.find(item => item.codigo_iso === codigo)
+    const html = renderToStaticMarkup(createElement(MapaListo, { datos, paises, onSeleccionar: () => {}, ancho: anchos[0] }))
+    assert.match(html, new RegExp(`<button[^>]*aria-label="${pais.nombre}"[^>]*data-pin="punto"`), `${codigo} a ${anchos[0]}px`)
+    assert.ok(pagina.includes(`title="${pais.nombre}"`), `${codigo} en la fila del celular`)
+  }
 })

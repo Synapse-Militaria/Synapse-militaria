@@ -1,5 +1,6 @@
 // Datos y cálculos del mapa de armamento. Funciones puras sobre los registros ya normalizados por
 // data/mockData.js (normalizeCountry, normalizeWeapon y normalizeConflict).
+import { CODIGOS_ISO, CODIGOS_HISTORICOS, IDS_MAPA_110M } from './codigosIso.js'
 
 // Capital de cada país del catálogo ([longitud, latitud]) y su código ISO 3166-1 numérico, que es el
 // id de los países en world-atlas. La Unión Soviética no existe en los mapas actuales: se marca en
@@ -20,11 +21,70 @@ export const UBICACIONES = {
 
 // Tamaño del área táctil de cada pin, en píxeles.
 export const TAMANO_PIN = 44
-// Desplazamiento de un país sin `pin` propio: la bandera queda justo encima de la capital.
-const PIN_POR_DEFECTO = [0, -48]
 
+// Desplazamiento fijo del pin (los 8 de UBICACIONES) o null si se elige solo con distribuirPines.
 export function desplazamientoPin(pais) {
-  return ubicacionDe(pais)?.pin ?? PIN_POR_DEFECTO
+  return ubicacionDe(pais)?.pin ?? null
+}
+
+// Desplazamientos que se prueban, en orden, para los pines sin `pin` fijo: arriba, abajo, a los lados,
+// en abanico y luego más lejos. La línea une siempre el pin con su punto.
+export const CANDIDATOS_PIN = [
+  [0, -48], [0, 48], [52, 0], [-52, 0], [44, -44], [-44, -44], [44, 44], [-44, 44],
+  [0, -96], [0, 96], [96, 0], [-96, 0], [88, -48], [-88, -48], [88, 48], [-88, 48],
+  [48, -92], [-48, -92], [48, 92], [-48, 92],
+]
+// Espacio que los pines pueden ocupar fuera del mapa: arriba la página deja 54 px y abajo 12 px.
+const MARGEN_SUPERIOR = 50
+const MARGEN_INFERIOR = 10
+
+// Elige el desplazamiento de cada pin para un mapa de `ancho` × `alto` px. `puntos` tiene la posición
+// en px de cada punto (x, y) y su desplazamiento fijo, si lo tiene. Los fijos se respetan siempre; a los
+// demás se les da el primer candidato que no tape a otro pin ni se salga, o null si no queda lugar
+// (entonces se muestra solo el punto, que sigue siendo un botón).
+export function distribuirPines(puntos, { ancho, alto }) {
+  const resultado = new Map()
+  const ocupados = []
+  const cabe = (x, y) => x - TAMANO_PIN / 2 >= 0 && x + TAMANO_PIN / 2 <= ancho &&
+    y - TAMANO_PIN / 2 >= -MARGEN_SUPERIOR && y + TAMANO_PIN / 2 <= alto + MARGEN_INFERIOR
+  const libre = (x, y) => ocupados.every(([ox, oy]) => Math.max(Math.abs(ox - x), Math.abs(oy - y)) >= TAMANO_PIN)
+  for (const punto of puntos.filter(item => item.fijo)) {
+    resultado.set(punto.id, punto.fijo)
+    ocupados.push([punto.x + punto.fijo[0], punto.y + punto.fijo[1]])
+  }
+  for (const punto of puntos.filter(item => !item.fijo).sort((a, b) => a.x - b.x || porNombre(a.id, b.id))) {
+    const elegido = CANDIDATOS_PIN.find(([dx, dy]) => cabe(punto.x + dx, punto.y + dy) && libre(punto.x + dx, punto.y + dy)) ?? null
+    resultado.set(punto.id, elegido)
+    if (elegido) ocupados.push([punto.x + elegido[0], punto.y + elegido[1]])
+  }
+  return resultado
+}
+
+// Punto donde va el pin de un país con forma en world-atlas: el centroide de su polígono más grande
+// (así Chile no queda fuera de su territorio continental ni Francia en la Guayana). Si el centroide cae
+// fuera del polígono, usa el punto interior más cercano de una grilla. Recibe las funciones de d3-geo
+// para que este archivo no las importe y el bundle principal no crezca.
+export function centroidePrincipal(forma, { geoArea, geoCentroid, geoContains, geoBounds }) {
+  const geometria = forma?.geometry
+  const poligonos = geometria?.type === 'MultiPolygon' ? geometria.coordinates.map(coordinates => ({ type: 'Polygon', coordinates }))
+    : geometria?.type === 'Polygon' ? [geometria] : []
+  if (!poligonos.length) return null
+  const mayor = poligonos.reduce((a, b) => (geoArea(b) > geoArea(a) ? b : a))
+  const centro = geoCentroid(mayor)
+  if (geoContains(mayor, centro)) return centro
+  const [[oeste, sur], [esteOriginal, norte]] = geoBounds(mayor)
+  const este = esteOriginal < oeste ? esteOriginal + 360 : esteOriginal
+  let mejor = null
+  for (let i = 1; i < 40; i += 1) {
+    for (let j = 1; j < 40; j += 1) {
+      const longitud = oeste + ((este - oeste) * i) / 40
+      const punto = [longitud > 180 ? longitud - 360 : longitud, sur + ((norte - sur) * j) / 40]
+      if (!geoContains(mayor, punto)) continue
+      const distancia = (punto[0] - centro[0]) ** 2 + (punto[1] - centro[1]) ** 2
+      if (!mejor || distancia < mejor.distancia) mejor = { punto, distancia }
+    }
+  }
+  return mejor?.punto ?? centro
 }
 
 const NOMBRES_CORTOS = { US: 'EE. UU.', SU: 'URSS', GB: 'R. Unido' }
@@ -99,8 +159,38 @@ const codigoDe = pais => String(pais?.codigo_iso ?? '').trim().toUpperCase()
 const idDe = registro => String(registro?._id ?? registro?.id ?? '')
 const porNombre = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'es')
 
-export function ubicacionDe(pais) {
-  return UBICACIONES[codigoDe(pais)] ?? null
+// Dónde va un país en el mapa, o null si no tiene ubicación (aparece en la lista sin ubicación).
+// - Los 8 de UBICACIONES: su capital, su forma y su desplazamiento fijo.
+// - Códigos históricos (SU, YU, CS, DD): su capital, sin pintar territorio.
+// - Cualquier otro código ISO con forma en countries-110m: su forma y el centroide de su polígono más
+//   grande. Ese punto se conoce cuando la geometría está cargada (`geometria.centroides`); antes,
+//   `coordenadas` es null pero el país ya cuenta como ubicado.
+export function ubicacionDe(pais, geometria) {
+  const codigo = codigoDe(pais)
+  if (UBICACIONES[codigo]) return UBICACIONES[codigo]
+  const historico = CODIGOS_HISTORICOS[codigo]
+  if (historico) return { coordenadas: historico.coordenadas, idNumerico: null, pin: null, historico: true }
+  const numerico = CODIGOS_ISO[codigo]?.numerico
+  if (!numerico || !IDS_MAPA_110M.has(numerico)) return null
+  return { coordenadas: geometria?.centroides?.get(numerico) ?? null, idNumerico: numerico, pin: null }
+}
+
+// Aviso del formulario de países según el código ISO escrito: si va al mapa, si es histórico, si no
+// está en el mapa o si ya lo usa otro país del catálogo (en ese caso no se puede guardar, porque
+// /mapa/<codigo> abriría el país equivocado).
+export function avisoCodigoIso(codigo, paises = [], idActual = '') {
+  const valor = String(codigo ?? '').trim().toUpperCase()
+  if (!valor) return null
+  const repetido = paises.find(pais => codigoDe(pais) === valor && idDe(pais) !== String(idActual ?? ''))
+  if (repetido) {
+    return { tipo: 'repetido', texto: `El código ${valor} ya lo usa ${repetido.nombre}. Cada país necesita un código distinto, porque /mapa/${valor.toLowerCase()} abriría ese país.` }
+  }
+  if (CODIGOS_HISTORICOS[valor]) return { tipo: 'historico', texto: 'Código histórico: se marcará en su capital' }
+  if (ubicacionDe({ codigo_iso: valor })) {
+    const nombre = CODIGOS_ISO[valor]?.nombre ?? valor
+    return { tipo: 'mapa', nombre, bandera: urlBandera({ codigo_iso: valor }, 20), texto: `✓ Se ubicará en el mapa: ${nombre}` }
+  }
+  return { tipo: 'sin', texto: 'Este código no está en el mapa: el país aparecerá en la lista sin ubicación' }
 }
 
 // Las armas cuyo país de origen es `pais`, de la más antigua a la más reciente (sin año al final).
@@ -163,3 +253,117 @@ export function urlBandera(pais, ancho = 80) {
   if (!/^[A-Z]{2}$/.test(codigo) || CODIGOS_RETIRADOS.has(codigo) || pais?.existe_actualmente === false) return null
   return `https://flagcdn.com/w${ANCHOS_BANDERA.includes(ancho) ? ancho : 80}/${codigo.toLowerCase()}.png`
 }
+
+// --- Expediente del país: pestañas País | Armas del país | Información ---
+
+export const PESTANAS_EXPEDIENTE = [
+  { id: 'pais', etiqueta: 'País' },
+  { id: 'armas', etiqueta: 'Armas del país' },
+  { id: 'informacion', etiqueta: 'Información' },
+]
+
+// Índice de la pestaña a la que lleva una tecla (flechas con vuelta al otro extremo, Inicio y Fin) o null.
+export function siguientePestana(indice, tecla, total = PESTANAS_EXPEDIENTE.length) {
+  if (tecla === 'ArrowRight') return (indice + 1) % total
+  if (tecla === 'ArrowLeft') return (indice - 1 + total) % total
+  if (tecla === 'Home') return 0
+  if (tecla === 'End') return total - 1
+  return null
+}
+
+const anioDe = fecha => {
+  const valor = Number(String(fecha ?? '').slice(0, 4))
+  return fecha && Number.isFinite(valor) ? valor : null
+}
+
+// Cada conflicto donde se usaron armas del país, con su papel registrado o null. También incluye los
+// papeles de conflictos del catálogo donde no se usaron sus armas. Ordenados por fecha de inicio.
+export function papelesDePais(pais, armas = [], conflictos = []) {
+  const papeles = new Map((pais?.papel_conflictos ?? []).map(item => [String(item.id_evento), item.papel]))
+  const usados = conflictosDePais(pais, armas, conflictos).map(({ conflicto }) => conflicto)
+  const vistos = new Set(usados.map(conflicto => idDe(conflicto)))
+  const extra = conflictos.filter(conflicto => papeles.has(idDe(conflicto)) && !vistos.has(idDe(conflicto)))
+  return [...usados, ...extra]
+    .map(conflicto => ({ conflicto, papel: papeles.get(idDe(conflicto)) || null }))
+    .sort((a, b) => tiempo(a.conflicto.fecha_inicio) - tiempo(b.conflicto.fecha_inicio) || porNombre(a.conflicto.nombre_conflicto, b.conflicto.nombre_conflicto))
+}
+
+// Fuentes del país; solo los enlaces http(s) se muestran como enlace.
+export function fuentesDePais(pais) {
+  return (pais?.fuentes ?? [])
+    .filter(fuente => String(fuente?.titulo ?? '').trim())
+    .map(fuente => ({ titulo: String(fuente.titulo).trim(), url: /^https?:\/\/\S+$/i.test(String(fuente.url ?? '')) ? fuente.url : null }))
+}
+
+// Datos de la pestaña Información, calculados a partir del catálogo (armas y conflictos).
+export function resumenPais(pais, armas = [], conflictos = []) {
+  const propias = armasDePais(pais, armas)
+  const usados = conflictosDePais(pais, armas, conflictos)
+  const conAnio = propias.filter(arma => Number.isFinite(Number(arma.anio_creacion)) && arma.anio_creacion !== null && arma.anio_creacion !== '')
+
+  // Última guerra: el año de fin más reciente (o el de inicio si no terminó); a igual año, la que empezó después.
+  const ultima = usados
+    .map(({ conflicto }) => ({ conflicto, fin: anioDe(conflicto.fecha_fin) ?? anioDe(conflicto.fecha_inicio), inicio: tiempo(conflicto.fecha_inicio) }))
+    .filter(item => item.fin !== null)
+    .sort((a, b) => b.fin - a.fin || b.inicio - a.inicio)[0]?.conflicto ?? null
+
+  const tipos = new Map()
+  for (const arma of propias) {
+    const tipo = arma.tipo_arma || 'Sin tipo'
+    tipos.set(tipo, (tipos.get(tipo) ?? 0) + 1)
+  }
+
+  let masConflictos = null
+  for (const arma of propias) {
+    const cantidad = new Set((arma.eventos ?? []).map(evento => String(evento.id_evento ?? '')).filter(Boolean)).size
+    if (cantidad && (!masConflictos || cantidad > masConflictos.cantidad)) masConflictos = { arma, cantidad }
+  }
+
+  const anios = [
+    ...conAnio.map(arma => Number(arma.anio_creacion)),
+    ...usados.flatMap(({ conflicto }) => [anioDe(conflicto.fecha_inicio), anioDe(conflicto.fecha_fin)]),
+  ].filter(anio => anio !== null)
+
+  return {
+    totalArmas: propias.length,
+    totalConflictos: usados.length,
+    ultimaGuerra: ultima,
+    primeraGuerra: usados.find(({ conflicto }) => anioDe(conflicto.fecha_inicio) !== null)?.conflicto ?? null,
+    armaMasAntigua: conAnio[0] ?? null,
+    armaMasReciente: conAnio.at(-1) ?? null,
+    armasPorTipo: [...tipos].map(([tipo, cantidad]) => ({ tipo, cantidad })).sort((a, b) => b.cantidad - a.cantidad || porNombre(a.tipo, b.tipo)),
+    armaMasConflictos: masConflictos,
+    periodo: anios.length ? { desde: Math.min(...anios), hasta: Math.max(...anios) } : null,
+  }
+}
+
+// --- Geometría del mapa ---
+
+export const ANCHO_MAPA = 960
+// La Antártida (id 010) no tiene países del catálogo; sin ella el mapa aprovecha mejor el espacio.
+const ANTARTIDA = '010'
+const ANCHO = ANCHO_MAPA
+
+// Proyección, formas y centroides a partir de world-atlas. Función pura: la usan la carga diferida y las
+// pruebas. `d3` es el módulo d3-geo y `topojson` el de topojson-client.
+export function construirGeometria(d3, { feature }, atlas) {
+  const paises = feature(atlas, atlas.objects.countries).features.filter(forma => String(forma.id) !== ANTARTIDA)
+  const coleccion = { type: 'FeatureCollection', features: paises }
+  const proyeccion = d3.geoNaturalEarth1().fitWidth(ANCHO, coleccion)
+  const camino = d3.geoPath(proyeccion)
+  // Punto del pin de cada país con forma (centroide de su polígono más grande), por id numérico ISO.
+  const centroides = new Map()
+  for (const forma of paises) {
+    if (forma.id === undefined) continue
+    const centro = centroidePrincipal(forma, d3)
+    if (centro) centroides.set(String(forma.id), centro)
+  }
+  return {
+    alto: Math.ceil(camino.bounds(coleccion)[1][1]),
+    proyectar: coordenadas => proyeccion(coordenadas),
+    invertir: punto => proyeccion.invert(punto),
+    formas: paises.map(forma => ({ id: String(forma.id ?? ''), d: camino(forma) })),
+    centroides,
+  }
+}
+
