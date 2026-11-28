@@ -7,6 +7,7 @@ const { crearLimitadorLogin } = require('./middleware/loginLimiter');
 const { requerirRol } = require('./middleware/requerirRol');
 const usuarios = require('./controllers/usuarioController');
 const registro = require('./controllers/registroController');
+const recuperacion = require('./controllers/recuperacionController');
 
 const app = express();
 const origenes = (process.env.FRONTEND_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173')
@@ -66,7 +67,10 @@ app.post('/api/auth/login', crearLimitadorLogin(), auth.login);
 // Instancia propia del limitador: los intentos de registro no cuentan para el login ni al revés.
 app.post('/api/auth/registro', crearLimitadorLogin(), registro.registrar);
 app.post('/api/auth/logout', auth.autenticar, auth.logout);
-app.post('/api/auth/recuperar', auth.recuperar);
+// Instancia propia del limitador para recuperación y restablecimiento, separada del login y del registro.
+const limitadorRecuperacion = crearLimitadorLogin();
+app.post('/api/auth/recuperar', limitadorRecuperacion, recuperacion.recuperar);
+app.post('/api/auth/restablecer', limitadorRecuperacion, recuperacion.restablecer);
 app.get('/api/reportes/armas-por-pais', reportes.armasPorPais);
 
 app.get('/api/armas', armas.getArmas);
