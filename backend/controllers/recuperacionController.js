@@ -91,7 +91,7 @@ async function restablecer(req, res) {
 
   const tokenHash = hashearToken(token);
   const resultado = await consultar(
-    `SELECT r.id, r.usuario_id, u.email
+    `SELECT r.id, r.usuario_id, u.email, u.nombre
      FROM recuperaciones_password r
      JOIN usuarios u ON u.id = r.usuario_id
      WHERE r.token_hash = $1
@@ -107,7 +107,12 @@ async function restablecer(req, res) {
   if (problema) throw errorHTTP(400, problema);
 
   await ejecutarEnTransaccion(async client => {
-    await actualizarPassword(registro.usuario_id, password, client);
+    try {
+      await actualizarPassword(registro.usuario_id, password, client);
+    } catch (error) {
+      if (error.status) throw error;
+      throw errorHTTP(503, NO_DISPONIBLE);
+    }
     await consultar(
       'UPDATE recuperaciones_password SET usado_en = now() WHERE id = $1',
       [registro.id],
@@ -119,6 +124,9 @@ async function restablecer(req, res) {
       client
     );
   });
+
+  const { asunto, html, texto } = plantillas.passwordCambiada({ nombre: registro.nombre, fecha: new Date() });
+  await enviarCorreo({ para: registro.email, nombre: registro.nombre, asunto, html, texto });
 
   res.json({ success: true, data: { message: 'Contraseña actualizada. Ya puedes iniciar sesión.' } });
 }

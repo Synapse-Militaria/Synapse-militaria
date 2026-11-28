@@ -15,16 +15,23 @@ after(() => new Promise(resolve => server.close(resolve)));
 
 const poolOriginal = neon.pool;
 const nodeEnvOriginal = process.env.NODE_ENV;
+const brevoOriginal = { key: process.env.BREVO_API_KEY, remitente: process.env.CORREO_REMITENTE };
 beforeEach(() => {
   neon.pool = {};
   // NODE_ENV=test desactiva el limitador para que las pruebas puedan registrar varias cuentas desde la misma IP.
   process.env.NODE_ENV = 'test';
+  delete process.env.BREVO_API_KEY;
+  delete process.env.CORREO_REMITENTE;
 });
 afterEach(() => {
   mock.restoreAll();
   neon.pool = poolOriginal;
   if (nodeEnvOriginal === undefined) delete process.env.NODE_ENV;
   else process.env.NODE_ENV = nodeEnvOriginal;
+  if (brevoOriginal.key === undefined) delete process.env.BREVO_API_KEY;
+  else process.env.BREVO_API_KEY = brevoOriginal.key;
+  if (brevoOriginal.remitente === undefined) delete process.env.CORREO_REMITENTE;
+  else process.env.CORREO_REMITENTE = brevoOriginal.remitente;
 });
 
 const HASH_EXISTENTE = `scrypt:${'ab'.repeat(16)}:${'cd'.repeat(64)}`;

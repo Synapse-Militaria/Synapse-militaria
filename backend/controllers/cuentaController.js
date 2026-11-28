@@ -2,6 +2,8 @@ const neon = require('../neon');
 const { errorHTTP, verificarPassword } = require('./armaController');
 const { validarCuenta } = require('../utils/validarCuenta');
 const { actualizarPassword } = require('../utils/password');
+const { enviarCorreo } = require('../services/correo');
+const plantillas = require('../services/plantillasCorreo');
 
 const NO_DISPONIBLE = 'Servicio de autenticación no disponible temporalmente.';
 
@@ -80,7 +82,8 @@ async function cambiarPassword(req, res) {
     );
   });
 
-  // En R4 se enviará aquí el aviso de contraseña cambiada por correo.
+  const { asunto, html, texto } = plantillas.passwordCambiada({ nombre: cuenta.nombre, fecha: new Date() });
+  await enviarCorreo({ para: cuenta.email, nombre: cuenta.nombre, asunto, html, texto });
 
   res.json({ success: true, data: { message: 'Contraseña actualizada.' } });
 }

@@ -8,7 +8,7 @@ const { firmarToken } = require('../config/jwt');
 // Ninguna prueba llama a una base de datos real ni a Brevo.
 const fetchOriginal = globalThis.fetch;
 const poolOriginal = neon.pool;
-const VARIABLES = ['NODE_ENV'];
+const VARIABLES = ['NODE_ENV', 'BREVO_API_KEY', 'CORREO_REMITENTE'];
 
 const CLAVE_ACTUAL = 'Clave-Actual-Segura-2026!';
 const CLAVE_NUEVA = 'Clave-Nueva-Segura-2026!';
@@ -31,6 +31,8 @@ after(() => new Promise(resolve => server.close(resolve)));
 beforeEach(() => {
   envOriginal = Object.fromEntries(VARIABLES.map(nombre => [nombre, process.env[nombre]]));
   process.env.NODE_ENV = 'test';
+  delete process.env.BREVO_API_KEY;
+  delete process.env.CORREO_REMITENTE;
   neon.pool = {};
   // Falla si algo intenta llamar a un servicio externo (como Brevo).
   mock.method(globalThis, 'fetch', async (url, opciones) => {

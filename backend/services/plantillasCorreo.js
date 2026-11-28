@@ -1,3 +1,5 @@
+const { construirEnlace } = require('./correo');
+
 const ESCAPES_HTML = {
   '&': '&amp;',
   '<': '&lt;',
@@ -8,6 +10,24 @@ const ESCAPES_HTML = {
 
 function escaparHtml(texto) {
   return String(texto ?? '').replace(/[&<>"']/g, caracter => ESCAPES_HTML[caracter]);
+}
+
+function normalizarNombre(nombre) {
+  return String(nombre || 'Usuario').trim() || 'Usuario';
+}
+
+function formatearFechaChile(fecha) {
+  const instante = fecha instanceof Date && !Number.isNaN(fecha.getTime()) ? fecha : new Date(fecha || Date.now());
+  const fechaValida = Number.isNaN(instante.getTime()) ? new Date() : instante;
+  return new Intl.DateTimeFormat('es-CL', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'America/Santiago',
+  }).format(fechaValida);
 }
 
 function envolverHtml({ titulo, cuerpoHtml }) {
@@ -38,7 +58,7 @@ function envolverHtml({ titulo, cuerpoHtml }) {
 }
 
 function recuperacion({ nombre, enlace }) {
-  const nombreTexto = String(nombre || 'Usuario').trim() || 'Usuario';
+  const nombreTexto = normalizarNombre(nombre);
   const nombreSeguro = escaparHtml(nombreTexto);
   const enlaceSeguro = escaparHtml(enlace);
 
@@ -71,4 +91,68 @@ function recuperacion({ nombre, enlace }) {
   return { asunto, html, texto };
 }
 
-module.exports = { escaparHtml, recuperacion };
+function bienvenida({ nombre }) {
+  const nombreTexto = normalizarNombre(nombre);
+  const nombreSeguro = escaparHtml(nombreTexto);
+  const enlace = construirEnlace('');
+  const enlaceSeguro = escaparHtml(enlace);
+
+  const asunto = 'Bienvenido a Synapse-Militaria';
+
+  const cuerpoHtml = `<p style="margin:0 0 14px;">Hola ${nombreSeguro},</p>
+<p style="margin:0 0 14px;">Te damos la bienvenida a Synapse-Militaria. Tu cuenta fue creada con el rango <strong>Soldado (Usuario)</strong> y ya puedes consultar la enciclopedia histórica de armamento, conflictos y países.</p>
+<p style="margin:20px 0;">
+  <a href="${enlaceSeguro}" style="display:inline-block;padding:12px 20px;background-color:#4b5563;color:#f8fafc;text-decoration:none;border-radius:4px;font-weight:bold;">Ir a Synapse-Militaria</a>
+</p>
+<p style="margin:0;font-size:13px;color:#94a3b8;">Si el botón no funciona, copia y pega este enlace en tu navegador:<br>
+<a href="${enlaceSeguro}" style="color:#93c5fd;word-break:break-all;">${enlaceSeguro}</a></p>`;
+
+  const html = envolverHtml({ titulo: 'Bienvenido a Synapse-Militaria', cuerpoHtml });
+
+  const texto = [
+    `Hola ${nombreTexto},`,
+    '',
+    'Te damos la bienvenida a Synapse-Militaria.',
+    'Tu cuenta fue creada con el rango Soldado (Usuario) y ya puedes consultar la enciclopedia.',
+    '',
+    'Accede desde el siguiente enlace:',
+    enlace,
+  ].join('\n');
+
+  return { asunto, html, texto };
+}
+
+function passwordCambiada({ nombre, fecha }) {
+  const nombreTexto = normalizarNombre(nombre);
+  const nombreSeguro = escaparHtml(nombreTexto);
+  const fechaTexto = formatearFechaChile(fecha);
+  const fechaSegura = escaparHtml(fechaTexto);
+  const enlaceIngresar = construirEnlace('/ingresar');
+  const enlaceSeguro = escaparHtml(enlaceIngresar);
+
+  const asunto = 'Tu contraseña de Synapse-Militaria fue cambiada';
+
+  const cuerpoHtml = `<p style="margin:0 0 14px;">Hola ${nombreSeguro},</p>
+<p style="margin:0 0 14px;">Te avisamos que la contraseña de tu cuenta en Synapse-Militaria fue cambiada el <strong>${fechaSegura}</strong> (hora de Chile).</p>
+<p style="margin:0 0 14px;">Si no fuiste tú, usa la opción <strong>«¿Olvidó su contraseña?»</strong> para recuperarla de inmediato:</p>
+<p style="margin:20px 0;">
+  <a href="${enlaceSeguro}" style="display:inline-block;padding:12px 20px;background-color:#4b5563;color:#f8fafc;text-decoration:none;border-radius:4px;font-weight:bold;">Ir a iniciar sesión</a>
+</p>
+<p style="margin:0;font-size:13px;color:#94a3b8;">Si el botón no funciona, copia y pega este enlace en tu navegador:<br>
+<a href="${enlaceSeguro}" style="color:#93c5fd;word-break:break-all;">${enlaceSeguro}</a></p>`;
+
+  const html = envolverHtml({ titulo: 'Contraseña actualizada', cuerpoHtml });
+
+  const texto = [
+    `Hola ${nombreTexto},`,
+    '',
+    `Te avisamos que la contraseña de tu cuenta en Synapse-Militaria fue cambiada el ${fechaTexto} (hora de Chile).`,
+    '',
+    'Si no fuiste tú, usa "¿Olvidó su contraseña?" para recuperarla en:',
+    enlaceIngresar,
+  ].join('\n');
+
+  return { asunto, html, texto };
+}
+
+module.exports = { escaparHtml, recuperacion, bienvenida, passwordCambiada };

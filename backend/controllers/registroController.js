@@ -2,6 +2,8 @@ const { errorHTTP, crearHash } = require('./armaController');
 const { consultar } = require('./usuarioController');
 const { firmarToken } = require('../config/jwt');
 const { validarCuenta, normalizarEmail } = require('../utils/validarCuenta');
+const { enviarCorreo } = require('../services/correo');
+const plantillas = require('../services/plantillasCorreo');
 
 // Registro público: siempre crea una cuenta activa con el rol Usuario y deja la sesión iniciada.
 // Solo el Administrador General puede cambiar después el rol con PATCH /api/usuarios/:id.
@@ -27,6 +29,8 @@ async function registrar(req, res) {
   // consultar convierte el 23505 (correo repetido) en 409 y cualquier otro fallo en 503 sin detalles.
   const resultado = await consultar(SQL_INSERTAR, [nombreLimpio, emailNormalizado, passwordHash, roles.rows[0].id]);
   const cuenta = resultado.rows[0];
+  const { asunto, html, texto } = plantillas.bienvenida({ nombre: cuenta.nombre });
+  await enviarCorreo({ para: cuenta.email, nombre: cuenta.nombre, asunto, html, texto });
   const { token, expiresAt } = firmarToken({ id: cuenta.id, email: cuenta.email, rol: ROL_REGISTRO });
   res.status(201).json({ success: true, data: { token, email: cuenta.email, nombre: cuenta.nombre, rol: ROL_REGISTRO, expiresAt } });
 }

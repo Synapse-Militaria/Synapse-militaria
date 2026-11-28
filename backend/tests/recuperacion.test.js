@@ -129,7 +129,7 @@ function simularNeon({ falloConsulta = false, falloEnTransaccion = false } = {})
       });
       if (!fila) return { rows: [] };
       const usuario = uLista.find(u => u.id === fila.usuario_id);
-      return { rows: [{ id: fila.id, usuario_id: fila.usuario_id, email: usuario.email }] };
+      return { rows: [{ id: fila.id, usuario_id: fila.usuario_id, email: usuario.email, nombre: usuario.nombre }] };
     }
 
     if (sql === 'UPDATE usuarios SET password_hash = $1 WHERE id = $2') {

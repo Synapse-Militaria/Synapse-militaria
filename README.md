@@ -138,13 +138,14 @@ Ejemplo de respuesta (`{ success, data: { token, email, nombre, rol, expiresAt }
 - El logout no invalida el token en el servidor: sigue siendo válido hasta que vence (30 minutos) y el frontend lo descarta de la memoria al cerrar sesión.
 - El límite de 5 intentos por IP cada 15 minutos cuenta todos los intentos, vive en memoria, se reinicia al reiniciar el backend (se desactiva con `NODE_ENV=test`) y en Vercel no se comparte entre instancias.
 - Al cambiar la contraseña, los JWT ya emitidos siguen valiendo hasta que vencen (30 minutos), porque el logout no invalida tokens en el servidor.
-- El correo de bienvenida y el aviso de contraseña cambiada todavía no están implementados; van en tareas posteriores.
 
 ### Correos con Brevo
 
 El backend envía correos transaccionales usando la API HTTP de Brevo (`POST https://api.brevo.com/v3/smtp/email`) sin librerías externas, mediante `fetch` nativo de Node.js y un tiempo máximo de 8 segundos:
 
 - **Correo de recuperación:** al solicitar `POST /api/auth/recuperar` desde el modal «¿Olvidó su contraseña?» para una cuenta activa, se genera un token aleatorio de 32 bytes (64 caracteres hexadecimales) y se envía un enlace a `URL_PUBLICA/restablecer?token=<token>`. Al abrirlo, la página `/restablecer` lee el token, lo quita de la barra de direcciones (`history.replaceState`) y permite definir una nueva contraseña sin iniciar sesión automáticamente.
+- **Correo de bienvenida:** al crear una cuenta en `POST /api/auth/registro`, se envía un correo de bienvenida indicando el rango Soldado (Usuario) y el enlace a `URL_PUBLICA`. Si el envío a Brevo falla, el registro igual termina bien (`201`).
+- **Aviso de contraseña cambiada:** después del `COMMIT` en `POST /api/auth/cambiar-password` y en `POST /api/auth/restablecer`, se envía un aviso con la fecha y hora en formato `es-CL` (zona `America/Santiago`) y el enlace a `URL_PUBLICA/ingresar` por si la persona necesita usar «¿Olvidó su contraseña?». Si el envío a Brevo falla, la operación igual termina bien (`200`).
 - **Seguridad del token:** en PostgreSQL solo se guarda el hash SHA-256 (`token_hash`), nunca el token en texto plano. Cada token vence en **30 minutos**, es de **un solo uso** e invalida los tokens anteriores sin usar de esa cuenta.
 - **Privacidad de la respuesta:** `POST /api/auth/recuperar` siempre responde `200` con el mismo mensaje genérico, exista o no el correo.
 - **Límites y entregabilidad:** el plan gratuito de Brevo permite hasta **300 correos al día** y, según el proveedor de destino, los mensajes pueden llegar a la carpeta de **spam**.
