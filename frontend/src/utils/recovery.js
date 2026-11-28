@@ -15,6 +15,7 @@ export function resolvePage(pathname, search = '') {
     }
   }
   if (pathname === '/consultas') return { view: 'queries' }
+  if (pathname === '/mapa') return { view: 'map' }
   if (pathname.startsWith('/arma/')) {
     try { return { view: 'weapon', id: decodeURIComponent(pathname.slice(6)) } }
     catch { return { view: 'not-found' } }
@@ -34,6 +35,7 @@ export function pageUrl(page) {
   if (page.view === 'reset') return '/restablecer'
   if (page.view === 'admin') return '/admin'
   if (page.view === 'queries') return '/consultas'
+  if (page.view === 'map') return '/mapa'
   const params = new URLSearchParams()
   if (page.search) params.set('q', page.search)
   if (page.category) params.set('categoria', page.category)

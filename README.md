@@ -9,6 +9,7 @@ Enciclopedia de armamento histórico con React, Vite y Tailwind CSS. El frontend
 | Inicio | Buscador, armas destacadas, contadores y accesos al catálogo por categoría o conflicto. |
 | Enciclopedia | Búsqueda por nombre, designación, descripción, país, calibre y otros datos de la ficha. Filtros combinables por categoría, país, conflicto y rango de años. Ordenamiento por nombre, año o cantidad de conflictos. |
 | Consultas | Reporte de armas por país con filtros de año, tipo y mínimo de armas; agregación real de MongoDB con JOIN y agrupación. |
+| Mapa | Mapa del mundo con los países del catálogo resaltados y un marcador en su capital; se seleccionan con el mouse o con el teclado (Tab y Enter o Espacio). En pantallas chicas, debajo del mapa hay un botón por país para elegirlo sin tener que tocar el marcador. El panel del país muestra su bandera, tipo de facción, región, año de fundación y si existe actualmente, las armas que se originaron en él (cada una abre su ficha) y los conflictos donde se usaron esas armas, con cuántas armas del país participaron (cada uno abre la Enciclopedia filtrada por ese conflicto). Funciona con los datos de la API o con los locales. |
 | Ficha del arma | Descripción histórica, especificaciones, galería ampliable, fuentes enlazadas y línea de tiempo de conflictos. |
 | Ingreso administrativo | Formulario de correo y contraseña, mensajes de error, acceso al panel y modal «¿Olvidó su contraseña?» (en modo online solicita el enlace de recuperación por correo vía Brevo; en modo demostración mantiene la simulación). |
 | Crear cuenta | Formulario de registro (nombre, correo y contraseña) que crea una cuenta con rol Usuario e inicia la sesión. |
@@ -19,7 +20,7 @@ En Consultas, el botón **Descargar CSV** exporta el reporte de armas por país 
 
 La búsqueda ignora mayúsculas y tildes. Cuando no hay coincidencias, muestra un estado vacío con un botón para restablecer todos los filtros.
 
-La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro`, `/restablecer` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
+La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/mapa`, `/arma/:id`, `/ingresar` (o `/admin/login`), `/registro`, `/restablecer` y `/admin`, sin recargar la página. Se pueden usar los botones Atrás y Adelante del navegador.
 
 El menú principal adapta sus opciones según el rol de la sesión: sin sesión muestra **Iniciar sesión**; con sesión muestra el nombre y rol (`nombre · rol`) junto a **Cerrar sesión**, y habilita **Panel Admin** únicamente para cuentas con rol `Administrador` o `Administrador General`.
 
@@ -42,6 +43,8 @@ La sesión del frontend está en memoria. Termina al recargar, al cerrar sesión
 La API ofrece consultas individuales en `GET /api/paises/:id` y `GET /api/conflictos/:id`. Su búsqueda de armas consulta nombre, designación, descripción, etiquetas, calibre, país y conflicto con expresiones regulares escapadas que toleran tildes. Las operaciones compuestas del catálogo usan transacciones y requieren el replica set configurado en Compose; la actualización de armas asociadas a un conflicto se escribe en un solo lote.
 
 Las tipografías y las fotografías originales se sirven localmente desde `frontend/public/`. Las 18 fotografías de la ampliación se cargan desde Wikimedia Commons y requieren conexión a internet; no se descargaron porque la autorización de red no se completó. Los créditos de todas las fotos están en `frontend/public/images/CREDITOS.md` y las licencias de tipografías en `frontend/public/fonts/LICENCIAS.txt`. Las fuentes históricas se consultan desde los enlaces de cada ficha.
+
+La geometría del mapa viene del paquete `world-atlas` (`countries-110m.json`, licencia ISC, con datos de Natural Earth, de dominio público) y se dibuja con `d3-geo` y `topojson-client`; se carga aparte, solo al abrir `/mapa`. Las banderas del panel se cargan desde flagcdn.com y requieren conexión a internet; si una no carga, se muestra la bandera o el código guardado en el catálogo. La Unión Soviética no existe en los mapas actuales: se marca en Moscú sin pintar ningún territorio actual y se muestra sin bandera moderna.
 
 ### Subir imágenes a Cloudinary
 
@@ -363,7 +366,7 @@ El servicio `respaldos` de `compose.yaml` (`docker compose up -d respaldos`) sol
 
 Desde `frontend/`: `npm.cmd test`, `npm.cmd run lint` y `npm.cmd run build`.
 
-Las pruebas del frontend comprueban los datos, relaciones, fotografías locales, CSV, pantallas, reportes y filtros por años, categoría y conflicto. Las del backend comprueban modelos, autenticación, sincronización, ampliación del seed y el contrato HTTP del reporte con modelos simulados. También cubren los respaldos (con bases simuladas y carpetas temporales), la recuperación de contraseña con Brevo simulado y la firma de Cloudinary, sin llamar a servicios reales.
+Las pruebas del frontend comprueban los datos, relaciones, fotografías locales, CSV, pantallas, reportes, filtros por años, categoría y conflicto, y los datos y el panel del mapa. Las del backend comprueban modelos, autenticación, sincronización, ampliación del seed y el contrato HTTP del reporte con modelos simulados. También cubren los respaldos (con bases simuladas y carpetas temporales), la recuperación de contraseña con Brevo simulado y la firma de Cloudinary, sin llamar a servicios reales.
 
 Desde la raíz: `npm.cmd test` comprueba la lógica del backend con modelos simulados y `npm.cmd run seed -- --check` valida los datos iniciales sin conectarse a MongoDB.
 

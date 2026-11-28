@@ -9,6 +9,7 @@ import ResetPassword from './pages/ResetPassword'
 import { resolvePage, pageUrl } from './utils/recovery'
 import AdminDashboard from './pages/AdminDashboard'
 import QueryReports from './pages/QueryReports'
+import WorldMapPage from './pages/WorldMapPage'
 import { weapons, countries, conflicts, normalizeWeapon, normalizeCountry, normalizeConflict } from './data/mockData'
 import { loadCatalog, request, toDocument } from './services/api'
 
@@ -236,6 +237,7 @@ export default function App() {
       {page.view === 'home' && <Home navigate={navigate} {...publicCatalog} />}
       {page.view === 'encyclopedia' && <Encyclopedia key={pageUrl(page)} navigate={navigate} initialSearch={page.search} initialCategory={page.category} initialConflict={page.conflict} {...publicCatalog} />}
       {page.view === 'queries' && <QueryReports mode={mode} navigate={navigate} {...publicCatalog} />}
+      {page.view === 'map' && <WorldMapPage navigate={navigate} {...publicCatalog} />}
       {page.view === 'weapon' && <WeaponDetail key={page.id} id={page.id} navigate={navigate} mode={mode} {...(isAdmin ? catalog : publicCatalog)} />}
       {(page.view === 'login' || (page.view === 'admin' && !session)) && <AdminLogin navigate={navigate} onLogin={handleLogin} onDemoLogin={handleDemoLogin} mode={mode} message={sessionMessage} />}
       {page.view === 'register' && <Register navigate={navigate} onRegister={handleRegister} mode={mode} />}
