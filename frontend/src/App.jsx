@@ -5,6 +5,8 @@ import Encyclopedia from './pages/Encyclopedia'
 import WeaponDetail from './pages/WeaponDetail'
 import AdminLogin from './pages/AdminLogin'
 import Register from './pages/Register'
+import ResetPassword from './pages/ResetPassword'
+import { resolvePage, pageUrl } from './utils/recovery'
 import AdminDashboard from './pages/AdminDashboard'
 import QueryReports from './pages/QueryReports'
 import { weapons, countries, conflicts, normalizeWeapon, normalizeCountry, normalizeConflict } from './data/mockData'
@@ -16,33 +18,7 @@ const endpoints = { weapons: 'armas', countries: 'paises', conflicts: 'conflicto
 const ROLES_ADMIN = ['Administrador General', 'Administrador']
 
 function readPage() {
-  const { pathname, search } = window.location
-  const params = new URLSearchParams(search)
-  if (pathname === '/') return { view: 'home' }
-  if (pathname === '/enciclopedia') return { view: 'encyclopedia', search: params.get('q') || '', category: params.get('categoria') || '', conflict: params.get('conflicto') || '' }
-  if (pathname === '/consultas') return { view: 'queries' }
-  if (pathname.startsWith('/arma/')) {
-    try { return { view: 'weapon', id: decodeURIComponent(pathname.slice(6)) } }
-    catch { return { view: 'not-found' } }
-  }
-  if (pathname === '/ingresar' || pathname === '/admin/login') return { view: 'login' }
-  if (pathname === '/registro') return { view: 'register' }
-  if (pathname === '/admin') return { view: 'admin' }
-  return { view: 'not-found' }
-}
-
-function pageUrl(page) {
-  if (page.view === 'home') return '/'
-  if (page.view === 'weapon') return `/arma/${encodeURIComponent(page.id)}`
-  if (page.view === 'login') return '/ingresar'
-  if (page.view === 'register') return '/registro'
-  if (page.view === 'admin') return '/admin'
-  if (page.view === 'queries') return '/consultas'
-  const params = new URLSearchParams()
-  if (page.search) params.set('q', page.search)
-  if (page.category) params.set('categoria', page.category)
-  if (page.conflict) params.set('conflicto', page.conflict)
-  return `/enciclopedia${params.size ? `?${params}` : ''}`
+  return resolvePage(window.location.pathname, window.location.search)
 }
 
 function prepareCatalog(data) {
@@ -116,6 +92,12 @@ export default function App() {
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
+
+  useEffect(() => {
+    if (page.view === 'reset' && window.location.search) {
+      window.history.replaceState({}, '', '/restablecer')
+    }
+  }, [page.view])
 
   useEffect(() => {
     const attempt = ++connectionAttempt.current
@@ -257,6 +239,7 @@ export default function App() {
       {page.view === 'weapon' && <WeaponDetail key={page.id} id={page.id} navigate={navigate} mode={mode} {...(isAdmin ? catalog : publicCatalog)} />}
       {(page.view === 'login' || (page.view === 'admin' && !session)) && <AdminLogin navigate={navigate} onLogin={handleLogin} onDemoLogin={handleDemoLogin} mode={mode} message={sessionMessage} />}
       {page.view === 'register' && <Register navigate={navigate} onRegister={handleRegister} mode={mode} />}
+      {page.view === 'reset' && <ResetPassword key={page.token || 'sin-token'} token={page.token || ''} navigate={navigate} mode={mode} />}
       {page.view === 'admin' && session && !isAdmin && <main className="pt-32 px-6 text-center"><h1 className="font-heading text-3xl uppercase mb-6">Tu cuenta no tiene permisos de administración</h1><button className="text-primary underline" onClick={() => navigate({ view: 'home' })}>Volver al inicio</button></main>}
       {page.view === 'admin' && isAdmin && <AdminDashboard navigate={navigate} onLogout={handleLogout} {...catalog} onSave={saveRecord} onDelete={deleteRecord} mode={mode} token={session.token} rol={session.rol} />}
       {page.view === 'not-found' && <main className="pt-32 px-6 text-center"><h1 className="font-heading text-3xl uppercase mb-6">Página no encontrada</h1><button className="text-primary underline" onClick={() => navigate({ view: 'home' })}>Volver al inicio</button></main>}
