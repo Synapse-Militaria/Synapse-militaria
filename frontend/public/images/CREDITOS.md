@@ -1,5 +1,7 @@
 # Créditos de las imágenes
 
+Algunas de estas fotografías también pueden servirse desde Cloudinary en las fichas migradas. Cada copia conserva la autoría y la licencia que se indican a continuación.
+
 Las 12 fotografías originales se sirven localmente para que las nueve fichas iniciales puedan mostrarse sin conexión. Las 18 fotografías de la ampliación se consultan desde Wikimedia Commons mediante `Special:FilePath` y requieren conexión a Internet. No se generaron imágenes de armas con IA. La interfaz puede aplicar escala de grises, recorte y zoom mediante CSS; las fotografías conservan sus licencias originales. Wikimedia puede redimensionar las imágenes remotas a la anchura solicitada.
 
 | Archivo local | Autor o institución | Fuente | Licencia |
