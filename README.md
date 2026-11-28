@@ -10,9 +10,9 @@ Enciclopedia de armamento histórico con React, Vite y Tailwind CSS. El frontend
 | Enciclopedia | Búsqueda por nombre, designación, descripción, país, calibre y otros datos de la ficha. Filtros combinables por categoría, país, conflicto y rango de años. Ordenamiento por nombre, año o cantidad de conflictos. |
 | Consultas | Reporte de armas por país con filtros de año, tipo y mínimo de armas; agregación real de MongoDB con JOIN y agrupación. |
 | Ficha del arma | Descripción histórica, especificaciones, galería ampliable, fuentes enlazadas y línea de tiempo de conflictos. |
-| Ingreso administrativo | Formulario de correo y contraseña, mensajes de error y acceso al panel. |
+| Ingreso administrativo | Formulario de correo y contraseña, mensajes de error, enlace **¿Olvidó su contraseña?** (abre la ventana de recuperación; con la API conectada envía el correo a `POST /api/auth/recuperar`) y acceso al panel. |
 | Crear cuenta | Formulario de registro (nombre, correo y contraseña) que crea una cuenta con rol Usuario e inicia la sesión. |
-| Panel administrativo | Creación, edición y eliminación de armas, conflictos, países/facciones y referencias. Confirmación de guardado y ventana de confirmación al eliminar. |
+| Panel administrativo | Creación, edición y eliminación de armas, conflictos, países/facciones y referencias. En el formulario de armas, subida de imágenes a Cloudinary con la API conectada (ver [Subir imágenes a Cloudinary](#subir-imágenes-a-cloudinary)). Pestaña **Soldados**, solo para el Administrador General, para ascender cuentas de Usuario a Administrador (ver [Cuentas y roles](#cuentas-y-roles)). Confirmación de guardado y ventana de confirmación al eliminar. |
 
 En Consultas, el botón **Descargar CSV** exporta el reporte de armas por país que está en pantalla como listado cruzado (una fila por arma con el país, su total, año promedio y tipos), en modo online o local, con un nombre de archivo según los filtros aplicados.
 
@@ -59,10 +59,12 @@ El inicio de sesión (`POST /api/auth/login`) busca la cuenta activa (`cuenta_ac
 | `POST /api/auth/login` | Sin token (con límite de intentos) | Ninguno | Valida credenciales en PostgreSQL, actualiza `ultimo_acceso` y emite el JWT. |
 | `POST /api/auth/registro` | Sin token (con límite de intentos propio) | Ninguno | Crea una cuenta activa con el rol Usuario, guarda la clave con `scrypt` y emite el JWT. |
 | `POST /api/auth/logout` | Requiere `Bearer <token>` | Cualquiera (cuenta activa) | Confirma el cierre de sesión para que el frontend descarte el token en memoria. |
-| `POST /api/auth/recuperar` | Sin token (simulación) | Ninguno | Simulación académica de recuperación de contraseña. |
+| `POST /api/auth/recuperar` | Sin token (con límite de intentos propio) | Ninguno | Genera un token de recuperación (guardado como hash SHA-256 con vigencia de 30 minutos) y envía el enlace por correo vía Brevo si la cuenta activa existe; responde siempre el mismo mensaje. |
+| `POST /api/auth/restablecer` | Sin token (comparte límite con recuperar) | Ninguno | Valida el token de recuperación y las reglas de contraseña, actualiza `password_hash` en una transacción e invalida los tokens pendientes de la cuenta. No inicia sesión automáticamente. |
 | `POST /api/armas`, `PUT /api/armas/:id`, `DELETE /api/armas/:id` | Requiere `Bearer <token>` | Administrador General o Administrador | Creación, edición y eliminación de armas. |
 | `POST /api/paises`, `PUT /api/paises/:id`, `DELETE /api/paises/:id` | Requiere `Bearer <token>` | Administrador General o Administrador | Creación, edición y eliminación de países o facciones. |
 | `POST /api/conflictos`, `PUT /api/conflictos/:id`, `DELETE /api/conflictos/:id` | Requiere `Bearer <token>` | Administrador General o Administrador | Creación, edición y eliminación de conflictos. |
+| `POST /api/multimedia/firma` | Requiere `Bearer <token>` | Administrador General o Administrador | Devuelve `cloudName` y los campos firmados (`api_key`, `timestamp`, `public_id` dentro de `synapse-militaria/catalogo/`, `allowed_formats` `jpg,png,webp`, `overwrite` `false` y `signature` SHA-256) para que el navegador suba la imagen directamente a Cloudinary. Responde con `Cache-Control: no-store`; `CLOUDINARY_API_SECRET` solo se usa para calcular la firma y nunca sale del servidor. |
 | `GET /api/usuarios` | Requiere `Bearer <token>` | Administrador General | Lista las cuentas (`id`, `nombre`, `email`, `rol`, `cuenta_activa`, `ultimo_acceso`, `creado_en`) sin `password_hash`. |
 | `POST /api/usuarios` | Requiere `Bearer <token>` | Administrador General | Crea una cuenta de administrador (rol Administrador General o Administrador). |
 | `PATCH /api/usuarios/:id` | Requiere `Bearer <token>` | Administrador General | Activa o desactiva la cuenta (`cuenta_activa`) o cambia su rol. Uso de emergencia solo por la API; el panel solo lo usa para ascender a Administrador. |
@@ -93,17 +95,20 @@ Ejemplo de respuesta (`{ success, data: { token, email, nombre, rol, expiresAt }
 
 **Contenido del token y roles:**
 - El payload del JWT contiene `sub` (id del usuario), `email`, `rol` y `exp` (además de `iat`), firmado con `HS256` y una duración de 30 minutos. Nunca lleva la contraseña ni el hash (`password_hash`), y `expiresAt` se entrega en milisegundos.
-- Solo los roles `'Administrador General'` y `'Administrador'` pueden modificar el catálogo. Cualquier otro rol recibe `403`.
+- Solo los roles `'Administrador General'` y `'Administrador'` pueden modificar el catálogo y pedir la firma de Cloudinary. Cualquier otro rol recibe `403`.
 
 | Código | Caso | Mensaje exacto del código |
 | --- | --- | --- |
 | `400` | Datos inválidos en el login (correo o contraseña ausentes, no texto o fuera de largo) | `Ingresa un correo y una contraseña válidos.` |
-| `400` | Datos inválidos en recuperación de contraseña | `Ingresa un correo electrónico válido.` |
+| `400` | Correo inválido en recuperación de contraseña | `Ingresa un correo electrónico válido.` |
+| `400` | Token mal formado, inexistente, vencido o ya usado en restablecer contraseña | `El enlace no es válido o ya venció. Solicita uno nuevo.` |
+| `400` | Contraseña nueva que no cumple las [reglas](#reglas-de-contraseña) en restablecer | `La contraseña debe tener entre 12 y 128 caracteres.`, `La contraseña no puede ser admin123.` o `La contraseña no puede contener la parte del correo antes de la @.` |
 | `401` | Credenciales inválidas o cuenta inactiva en el login | `Credenciales inválidas. Acceso denegado.` |
-| `401` | Sesión vencida, token inválido o cuenta desactivada en rutas protegidas | `La sesión venció. Inicia sesión nuevamente.` |
-| `403` | Rol sin permiso para modificar el catálogo | `No tienes permiso para esta acción.` |
-| `429` | Demasiados intentos de login (incluye el encabezado `Retry-After`) | `Demasiados intentos de ingreso. Inténtalo de nuevo en 15 minutos.` |
-| `503` | PostgreSQL no disponible en el login o en rutas protegidas | `Servicio de autenticación no disponible temporalmente.` |
+| `401` | Sesión vencida, token inválido o cuenta desactivada en rutas protegidas (incluida la firma de Cloudinary) | `La sesión venció. Inicia sesión nuevamente.` |
+| `403` | Rol sin permiso para modificar el catálogo o pedir la firma de Cloudinary | `No tienes permiso para esta acción.` |
+| `429` | Demasiados intentos en login, registro o recuperación/restablecimiento (incluye `Retry-After`) | `Demasiados intentos de ingreso. Inténtalo de nuevo en 15 minutos.` |
+| `503` | PostgreSQL no disponible en login, rutas protegidas, recuperación o restablecimiento | `Servicio de autenticación no disponible temporalmente.` |
+| `503` | Firma de Cloudinary sin `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` o `CLOUDINARY_API_SECRET`, o con un cloud name que tiene caracteres distintos de letras, números, `_` o `-` | `La subida de imágenes a Cloudinary no está configurada.` |
 
 **Configuración de `JWT_SECRET`:**
 - En producción (`NODE_ENV=production` o Vercel) es obligatoria y debe tener 32 caracteres o más; si falta o tiene menos de 32 caracteres, el login falla.
@@ -112,8 +117,17 @@ Ejemplo de respuesta (`{ success, data: { token, email, nombre, rol, expiresAt }
 **Limitaciones:**
 - El logout no invalida el token en el servidor: sigue siendo válido hasta que vence (30 minutos) y el frontend lo descarta de la memoria al cerrar sesión.
 - El límite de 5 intentos por IP cada 15 minutos cuenta todos los intentos, vive en memoria, se reinicia al reiniciar el backend (se desactiva con `NODE_ENV=test`) y en Vercel no se comparte entre instancias.
-- La recuperación de contraseña sigue siendo una simulación: valida el formato del correo y muestra una confirmación, pero no guarda una solicitud, no genera tokens de recuperación, no envía correos y no cambia contraseñas.
-- Cambiar la contraseña con la sesión iniciada todavía no está implementado; se hará junto con la recuperación de contraseña por correo usando Brevo.
+- La recuperación y el restablecimiento de contraseña ya funcionan en el backend con Brevo (`POST /api/auth/recuperar` y `POST /api/auth/restablecer`), pero la página `/restablecer` del frontend y el modal actualizado se agregan en la siguiente tarea.
+- Cambiar la contraseña con la sesión iniciada, el correo de bienvenida y el aviso de contraseña cambiada todavía no están implementados; van en tareas posteriores.
+
+### Correos con Brevo
+
+El backend envía correos transaccionales usando la API HTTP de Brevo (`POST https://api.brevo.com/v3/smtp/email`) sin librerías externas, mediante `fetch` nativo de Node.js y un tiempo máximo de 8 segundos:
+
+- **Correo de recuperación:** al solicitar `POST /api/auth/recuperar` para una cuenta activa, se genera un token aleatorio de 32 bytes (64 caracteres hexadecimales) y se envía un enlace a `URL_PUBLICA/restablecer?token=<token>`. La página `/restablecer` del frontend se agrega en la siguiente tarea.
+- **Seguridad del token:** en PostgreSQL solo se guarda el hash SHA-256 (`token_hash`), nunca el token en texto plano. Cada token vence en **30 minutos**, es de **un solo uso** e invalida los tokens anteriores sin usar de esa cuenta.
+- **Privacidad de la respuesta:** `POST /api/auth/recuperar` siempre responde `200` con el mismo mensaje genérico, exista o no el correo.
+- **Límites y entregabilidad:** el plan gratuito de Brevo permite hasta **300 correos al día** y, según el proveedor de destino, los mensajes pueden llegar a la carpeta de **spam**.
 
 ## Cuentas y roles
 
@@ -157,9 +171,20 @@ Las tablas se crean con `database/schema.sql` (ver [Usar Neon (PostgreSQL)](#usa
 
 La tabla `favoritos` referencia `usuarios(id)` con `ON DELETE CASCADE`: al eliminar una cuenta, sus favoritos se borran automáticamente.
 
+**`recuperaciones_password`** (índice `idx_recuperaciones_password_usuario` sobre `usuario_id`; referencia `usuarios(id)` con `ON DELETE CASCADE`):
+
+| Columna | Tipo | Para qué sirve |
+| --- | --- | --- |
+| `id` | `SERIAL PRIMARY KEY` | Identificador de la solicitud de recuperación. |
+| `usuario_id` | `INT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE` | Cuenta que solicitó restablecer su contraseña. |
+| `token_hash` | `TEXT UNIQUE NOT NULL` | Hash SHA-256 en hexadecimal del token enviado por correo (nunca se guarda el token en texto plano). |
+| `vence_en` | `TIMESTAMPTZ NOT NULL` | Fecha y hora de expiración del token (30 minutos desde su creación). |
+| `usado_en` | `TIMESTAMPTZ` | Fecha y hora en que el token fue utilizado o invalidado; `NULL` mientras sigue vigente. |
+| `creado_en` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | Fecha y hora de creación del registro. |
+
 ### Reglas de contraseña
 
-Las mismas reglas se aplican en el seed, en el registro público y al crear una cuenta en `POST /api/usuarios`:
+Las mismas reglas se aplican en el seed, en el registro público, al crear una cuenta en `POST /api/usuarios` y al restablecer la contraseña en `POST /api/auth/restablecer`:
 - Debe tener entre **12 y 128 caracteres**.
 - No puede ser `admin123`, sin importar mayúsculas.
 - No puede contener la parte del correo antes de la @, sin importar mayúsculas.
@@ -262,7 +287,7 @@ El archivo `.env` contiene la URI con la clave y está en `.gitignore`: nunca se
 ### Usar Neon (PostgreSQL)
 
 El proyecto reparte la información entre dos motores:
-- **PostgreSQL (Neon):** guarda las cuentas (usuarios y roles; la tabla `favoritos` está preparada).
+- **PostgreSQL (Neon):** guarda las cuentas (usuarios y roles), los tokens de recuperación de contraseña (`recuperaciones_password`) y la tabla `favoritos`, que está preparada.
 - **MongoDB:** guarda el catálogo (armas, países y conflictos).
 
 1. Crear el proyecto en [Neon](https://neon.tech) y colocar su cadena de conexión en `NEON_URI` del `.env`:
@@ -289,17 +314,42 @@ El proyecto reparte la información entre dos motores:
 - `NEON_URI` nunca se sube al repositorio (está en `.env`, excluido en `.gitignore`).
 - Si la clave se expone, hay que cambiarla en Neon y actualizarla en cada `.env` y en Vercel.
 
-## Respaldos diarios
+## Respaldos
 
-Con MongoDB administrado por Compose y el catálogo cargado, ejecutar `docker compose up -d respaldos`. El servicio crea una copia completa comprimida de la base `synapse-militaria` al arrancar y después cada 24 horas mientras Docker y el equipo estén encendidos. Los archivos se guardan en `backups/`, excluido de Git. Después de completar un respaldo, elimina las copias terminadas de más de 15 días mediante `RETENTION_DAYS`; los archivos `.partial` se conservan para diagnosticar fallos. Los fallos se registran y se reintentan cada minuto; un archivo `.partial` no es un respaldo terminado.
+`npm run respaldo` copia todas las colecciones de la base de MongoDB de `MONGO_URI` (Atlas) y todas las tablas del esquema `public` de Neon. Solo lee las bases: PostgreSQL se lee dentro de una transacción `READ ONLY` y no se escribe nada en Atlas ni en Neon. Necesita `MONGO_URI` y `NEON_URI` en el `.env` (o en las variables de entorno); si falta alguna, no hace el respaldo y avisa cuál falta.
 
-La configuración queda incluida en el repositorio, pero su presencia no significa que el servicio esté activo. Comprobar `docker compose logs --tail 30 respaldos` y verificar que existan archivos completos `*.archive.gz` en `backups/`. La creación y restauración de una copia real todavía deben validarse.
+```powershell
+npm.cmd run respaldo
+```
+
+En Linux o macOS: `npm run respaldo`.
+
+Cada respaldo queda en `backups/AAAA-MM-DD_HH-mm-ss` (hora local del equipo):
+
+| Contenido | Qué guarda |
+| --- | --- |
+| `mongodb/` | Un JSON por colección, en Extended JSON canónico (conserva `ObjectId`, fechas y tipos numéricos). Se omiten las vistas y las colecciones `system.*`. |
+| `postgres/` | Un JSON por tabla con todas sus filas, ordenadas por la clave primaria. |
+| `schema.sql` | Copia de `database/schema.sql`. |
+| `resumen.json` | Fecha del respaldo, nombre de la base de MongoDB y cantidad de documentos y filas por colección y tabla. |
+
+- Cada ejecución crea un respaldo nuevo y nunca sobrescribe uno anterior: si ya existe una carpeta con el mismo nombre, agrega `-2`, `-3`, etc.
+- Primero escribe en una carpeta temporal `backups/.tmp-AAAA-MM-DD_HH-mm-ss` y solo la renombra al terminar sin errores. Si algo falla, borra la carpeta temporal y no deja un respaldo a medias.
+- Conserva los `RESPALDOS_MAXIMOS` respaldos más recientes (por defecto 10, mínimo 1; ver `.env.example`) y borra los más antiguos. Nunca borra el respaldo recién creado ni archivos o carpetas con otros nombres.
+
+> **Advertencia:** los respaldos contienen los correos y los hashes de contraseñas de las cuentas. `backups/` está en `.gitignore`, no se sube a Git y su contenido no se debe compartir.
+
+Se recomienda correrlo antes de merges grandes, de scripts que modifican datos (como `npm.cmd run seed` o `npm.cmd run migrar:admin`) y de pruebas en la base real.
+
+La restauración automática no está implementada. Se puede hacer a mano desde los JSON: los de `mongodb/` se importan como Extended JSON y los de `postgres/` son arreglos de filas que se insertan después de aplicar `schema.sql`.
+
+El servicio `respaldos` de `compose.yaml` (`docker compose up -d respaldos`) solo sirve para un MongoDB local levantado con Docker: no respalda Atlas ni Neon. Sus archivos `synapse-militaria-*.archive.gz` también quedan en `backups/` y `npm run respaldo` no los borra.
 
 ## Comprobaciones realizadas
 
 Desde `frontend/`: `npm.cmd test`, `npm.cmd run lint` y `npm.cmd run build`.
 
-Las pruebas del frontend comprueban los datos, relaciones, fotografías locales, CSV, pantallas, reportes y filtros por años, categoría y conflicto. Las del backend comprueban modelos, autenticación, sincronización, ampliación del seed y el contrato HTTP del reporte con modelos simulados.
+Las pruebas del frontend comprueban los datos, relaciones, fotografías locales, CSV, pantallas, reportes y filtros por años, categoría y conflicto. Las del backend comprueban modelos, autenticación, sincronización, ampliación del seed y el contrato HTTP del reporte con modelos simulados. También cubren los respaldos (con bases simuladas y carpetas temporales), la recuperación de contraseña con Brevo simulado y la firma de Cloudinary, sin llamar a servicios reales.
 
 Desde la raíz: `npm.cmd test` comprueba la lógica del backend con modelos simulados y `npm.cmd run seed -- --check` valida los datos iniciales sin conectarse a MongoDB.
 
@@ -326,7 +376,10 @@ El proyecto está configurado para desplegarse en Vercel: `vercel.json` construy
    | `MONGO_URI` | Cadena de conexión a MongoDB Atlas (sirve la cadena `mongodb+srv://...` o la estándar `mongodb://...`). |
    | `NEON_URI` | Cadena de conexión a Neon PostgreSQL (`postgresql://USUARIO:CLAVE@HOST/neondb?sslmode=require`). |
    | `JWT_SECRET` | Clave aleatoria para firmar los JWT (mínimo 32 caracteres). Para generarla en PowerShell:<br>`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
-   | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Credenciales del entorno de Cloudinary para habilitar la subida de imágenes en el panel. |
+   | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Credenciales del entorno de Cloudinary para habilitar la subida de imágenes en el panel. El cloud name va solo (sin URL). |
+   | `BREVO_API_KEY` | Clave de API generada en Brevo (`SMTP & API` → `API Keys`). |
+   | `CORREO_REMITENTE` | Correo remitente verificado en Brevo (`Senders, Domains & Dedicated IPs`). |
+   | `URL_PUBLICA` | URL pública del sitio en Vercel sin barra final (por ejemplo, `https://synapse-militaria.vercel.app`), usada para construir los enlaces de los correos. |
    | `FRONTEND_ORIGINS` | *(Opcional)* No hace falta cuando el frontend y la API están en el mismo dominio (en Vercel las peticiones van a `/api` de forma relativa). Solo es necesaria si el frontend y la API se alojaran en dominios distintos. |
 
    *(Nota: `ADMIN_EMAIL` y `ADMIN_PASSWORD` no van en esta tabla, porque en producción el código no las usa; solo las utiliza el seed).*
@@ -337,6 +390,9 @@ El proyecto está configurado para desplegarse en Vercel: `vercel.json` construy
 
 - Cada push a `main` actualiza la página oficial.
 - Las otras ramas crean una versión de prueba (**Preview**) con otro link para validar cambios.
+- Las ramas de trabajo se juntan primero en `intermedia` para probarlas en su Preview antes de pasar a `main`.
+- Las variables de entorno deben marcarse para **Production** y **Preview**; si solo están en Production, el Preview no las tiene.
+- Si la protección de Vercel (**Deployment Protection**) está activa, los links de Preview piden iniciar sesión en Vercel.
 - Si se cambia o agrega una variable de entorno, hay que hacer **Redeploy**.
 - Mantener el repositorio **público**, porque en el plan Hobby de Vercel los commits de otros integrantes se bloquean si el repositorio es privado.
 

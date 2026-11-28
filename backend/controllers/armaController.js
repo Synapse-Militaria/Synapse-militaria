@@ -188,12 +188,6 @@ async function logout(req, res) {
   res.json({ success: true, data: null });
 }
 
-function recuperar(req, res) {
-  const email = req.body?.email;
-  if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw errorHTTP(400, 'Ingresa un correo electrónico válido.');
-  res.json({ success: true, data: { simulado: true, message: 'Solicitud registrada como simulación académica. Este proyecto todavía no envía correos ni cambia contraseñas.' } });
-}
-
 function escaparRegex(texto) {
   return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -371,7 +365,7 @@ const reportes = {
 module.exports = {
   reportes,
   armas: ArmaController,
-  auth: { login, logout, recuperar, autenticar },
+  auth: { login, logout, autenticar },
   catalogoController,
   errorHTTP,
   responderError,
