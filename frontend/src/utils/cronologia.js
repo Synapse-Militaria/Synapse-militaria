@@ -274,6 +274,7 @@ export function construirSecuenciaEventos(conflictos = [], { hoy = obtenerHoyUtc
         fechaMs: item.finMs,
         fechaCorta: item.finCorto,
         fechaLarga: formatearFechaLargaUtc(item.finEfectivoDate),
+        duracionTexto: item.duracion.texto,
       })
     }
   }
@@ -392,16 +393,6 @@ export function calcularSuperposiciones(item, todosLosItems = []) {
   return coincidencias
 }
 
-function asignarNivelesMiniatura(itemsConEscala, separacionMinimaPct = 8.5, maxNiveles = 4) {
-  const ultimoPctPorNivel = Array(maxNiveles).fill(-Infinity)
-  return itemsConEscala.map((item, indice) => {
-    let nivel = ultimoPctPorNivel.findIndex(ultimoPct => item.inicioPct - ultimoPct >= separacionMinimaPct)
-    if (nivel === -1) nivel = indice % maxNiveles
-    ultimoPctPorNivel[nivel] = item.inicioPct
-    return { ...item, nivelMiniatura: nivel }
-  })
-}
-
 export function prepararCronologia(conflictos = [], { hoy = obtenerHoyUtc() } = {}) {
   const { items: baseItems, sinFecha, totalCarriles } = asignarCarriles(conflictos, { hoy })
   const escala = calcularEscala(conflictos, { hoy })
@@ -418,16 +409,20 @@ export function prepararCronologia(conflictos = [], { hoy = obtenerHoyUtc() } = 
       finPct,
       anchoPct,
       superposiciones,
+      region: regionDeTeatro(item.teatro),
+      barra: dimensionesBarra(item, escala),
+      duracionCorta: duracionResumida(item.duracion),
     }
   })
 
-  const items = asignarNivelesMiniatura(conPorcentajes)
+  const items = conPorcentajes
   const carriles = Array.from({ length: totalCarriles }, () => [])
   for (const item of items) {
     carriles[item.carril].push(item)
   }
 
   const totalSuperpuestos = items.filter(item => item.superposiciones.length > 0).length
+  const serie = serieSimultaneidad(items, escala)
 
   return {
     items,
@@ -437,5 +432,169 @@ export function prepararCronologia(conflictos = [], { hoy = obtenerHoyUtc() } = 
     escala,
     secuencia,
     totalSuperpuestos,
+    serie,
+    maximo: maximoSimultaneidad(serie),
+    maximoDia: maximoMismoDia(items),
+    bandas: bandasEpoca(escala),
+    gruposSecuencia: agruparSecuenciaPorDecada(secuencia),
+  }
+}
+
+// --- Regiones, épocas y simultaneidad (diseño de la cronología) ---
+
+// Tonos apagados que combinan con el dorado del sitio; sobre ellos el texto oscuro tiene buen contraste.
+export const REGIONES = [
+  { id: 'europa', nombre: 'Europa', color: '#6b8fbf' },
+  { id: 'asia', nombre: 'Asia y Pacífico', color: '#5c9e86' },
+  { id: 'medio-oriente', nombre: 'Medio Oriente y norte de África', color: '#c27f55' },
+  { id: 'america', nombre: 'América', color: '#9b82c2' },
+  { id: 'global', nombre: 'Global / varias', color: '#8d929e' },
+]
+const REGION_POR_ID = Object.fromEntries(REGIONES.map(region => [region.id, region]))
+
+// Palabras clave (sin tildes) que se buscan al comienzo de una palabra de teatro_operaciones.
+const PALABRAS_REGION = {
+  europa: ['europa', 'espana', 'francia', 'alemania', 'italia', 'polonia', 'balcan', 'reino unido', 'gran bretana', 'irlanda', 'yugoslavia', 'grecia', 'ucrania', 'normandia', 'escandinavia', 'belgica', 'paises bajos'],
+  asia: ['asia', 'asiatic', 'pacifico', 'china', 'japon', 'corea', 'vietnam', 'laos', 'camboya', 'indochina', 'filipinas', 'india', 'pakistan', 'afganistan', 'birmania', 'manchuria', 'malasia', 'indonesia', 'taiwan'],
+  'medio-oriente': ['oriente medio', 'medio oriente', 'oriente proximo', 'egipto', 'sinai', 'suez', 'gaza', 'cisjordania', 'jerusalen', 'golan', 'israel', 'palestina', 'siria', 'irak', 'iran', 'kuwait', 'arabia', 'golfo persico', 'libano', 'jordania', 'yemen', 'norte de africa', 'africa del norte', 'libia', 'argelia', 'marruecos', 'tunez'],
+  america: ['america', 'malvinas', 'atlantico sur', 'argentina', 'chile', 'mexico', 'cuba', 'caribe', 'peru', 'bolivia', 'paraguay', 'colombia', 'venezuela', 'brasil', 'nicaragua', 'panama', 'estados unidos', 'canada', 'centroamerica', 'sudamerica'],
+}
+
+const sinTildes = texto => String(texto ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+const escaparRegExp = texto => texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const EXPRESIONES_REGION = Object.entries(PALABRAS_REGION).map(([id, palabras]) => [id, new RegExp(`(^|[^a-z])(${palabras.map(escaparRegExp).join('|')})`)])
+
+// Región de un conflicto según su teatro de operaciones. Si coincide más de una región, o ninguna,
+// es "Global / varias".
+export function regionDeTeatro(teatro) {
+  const texto = sinTildes(teatro)
+  const coincidencias = EXPRESIONES_REGION.filter(([, expresion]) => expresion.test(texto)).map(([id]) => id)
+  return REGION_POR_ID[coincidencias.length === 1 ? coincidencias[0] : 'global']
+}
+
+// Épocas del fondo de la línea de tiempo (fechas de inicio y fin en UTC).
+export const EPOCAS = [
+  { id: 'pgm', nombre: 'Primera Guerra Mundial', anios: '1914–1918', inicio: '1914-07-28', fin: '1918-11-11' },
+  { id: 'entreguerras', nombre: 'Entreguerras', anios: '1918–1939', inicio: '1918-11-11', fin: '1939-09-01' },
+  { id: 'sgm', nombre: 'Segunda Guerra Mundial', anios: '1939–1945', inicio: '1939-09-01', fin: '1945-09-02' },
+  { id: 'guerra-fria', nombre: 'Guerra Fría', anios: '1947–1991', inicio: '1947-03-12', fin: '1991-12-26' },
+]
+
+// Época de una fecha, o null si no cae en ninguna (por ejemplo, 1946 o después de 1991).
+export function epocaDeFecha(fecha) {
+  const ms = parsearFechaUtc(fecha)?.getTime()
+  if (ms === undefined) return null
+  return EPOCAS.find(epoca => ms >= Date.parse(`${epoca.inicio}T00:00:00Z`) && ms < Date.parse(`${epoca.fin}T00:00:00Z`)) ?? null
+}
+
+export function bandasEpoca(escala) {
+  return EPOCAS.map(epoca => {
+    const inicioPct = fechaAPorcentaje(epoca.inicio, escala)
+    const finPct = fechaAPorcentaje(epoca.fin, escala)
+    return { ...epoca, inicioPct, anchoPct: finPct - inicioPct }
+  }).filter(banda => banda.anchoPct > 0)
+}
+
+// Cuántas guerras estuvieron activas cada año de la escala (en algún momento de ese año).
+export function serieSimultaneidad(items = [], escala) {
+  const serie = []
+  if (!escala) return serie
+  for (let anio = escala.anioInicio; anio < escala.anioFin; anio += 1) {
+    const inicioAnioMs = Date.UTC(anio, 0, 1)
+    const finAnioMs = Date.UTC(anio, 11, 31)
+    const activos = items.filter(item => item.inicioMs <= finAnioMs && item.finMs >= inicioAnioMs)
+    serie.push({ anio, cantidad: activos.length, nombres: activos.map(item => item.nombre) })
+  }
+  return serie
+}
+
+// Año con más guerras activas (el primero si hay empate).
+export function maximoSimultaneidad(serie = []) {
+  return serie.reduce((mejor, punto) => (punto.cantidad > mejor.cantidad ? { cantidad: punto.cantidad, anio: punto.anio } : mejor), { cantidad: 0, anio: null })
+}
+
+// Máximo de guerras activas el mismo día y desde cuándo (más estricto que contar por año).
+export function maximoMismoDia(items = []) {
+  const eventos = items.flatMap(item => [[item.inicioMs, 1], [item.finMs + MS_POR_DIA, -1]])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  let actual = 0
+  let mejor = { cantidad: 0, desdeMs: null }
+  for (const [ms, cambio] of eventos) {
+    actual += cambio
+    if (actual > mejor.cantidad) mejor = { cantidad: actual, desdeMs: ms }
+  }
+  return mejor
+}
+
+// Guerras de menos de 60 días: se dibujan con un ancho mínimo para que se vean.
+export const DIAS_GUERRA_CORTA = 60
+export const ANCHO_MINIMO_CORTA_PX = 10
+export const ANCHO_MINIMO_BARRA_PX = 6
+
+export function dimensionesBarra(item, escala) {
+  const inicioPct = fechaAPorcentaje(item.inicioMs, escala)
+  const finPct = fechaAPorcentaje(item.finMs, escala)
+  const corta = item.duracion.totalDias < DIAS_GUERRA_CORTA
+  return { inicioPct, anchoPct: Math.max(0, finPct - inicioPct), corta, minimoPx: corta ? ANCHO_MINIMO_CORTA_PX : ANCHO_MINIMO_BARRA_PX }
+}
+
+// Duración breve para escribir dentro o al lado de la barra: como máximo dos unidades.
+export function duracionResumida(duracion) {
+  if (!duracion) return ''
+  const { anios, meses, dias } = duracion
+  if (anios > 0) return formatearPartesDuracion(anios, meses, 0)
+  return formatearPartesDuracion(0, meses, dias)
+}
+
+// ¿Cabe el texto dentro de una barra de `anchoPx`? (fuente mono de 11 px: unos 6,7 px por carácter).
+export function etiquetaCabe(anchoPx, texto) {
+  return anchoPx >= String(texto).length * 6.7 + 14
+}
+
+// Secuencia agrupada por década. El texto es el nombre sin repetir "Inicio" o "Fin" (el tipo lo indica
+// el ícono); los fines llevan la duración.
+export function agruparSecuenciaPorDecada(secuencia = []) {
+  const grupos = []
+  for (const evento of secuencia) {
+    const decada = Math.floor(evento.fechaDate.getUTCFullYear() / 10) * 10
+    let grupo = grupos.at(-1)
+    if (!grupo || grupo.decada !== decada) {
+      grupo = { decada, titulo: `Década de ${decada}`, eventos: [] }
+      grupos.push(grupo)
+    }
+    grupo.eventos.push({
+      ...evento,
+      icono: evento.tipo === 'inicio' ? '●' : '◆',
+      texto: evento.nombre,
+      detalle: evento.tipo === 'fin' ? evento.duracionTexto ?? null : null,
+    })
+  }
+  return grupos
+}
+
+// Mini línea de tiempo del panel de detalle: el conflicto y los que se superpusieron con él, en una
+// escala que va del primer inicio al último fin del grupo.
+export function miniCronologia(item, items = []) {
+  if (!item) return null
+  const ids = new Set([item.id, ...(item.superposiciones ?? []).map(coincidencia => coincidencia.id)])
+  const grupo = items.filter(otro => ids.has(otro.id))
+  const inicioMs = Math.min(...grupo.map(otro => otro.inicioMs))
+  const finMs = Math.max(...grupo.map(otro => otro.finMs))
+  const rango = Math.max(MS_POR_DIA, finMs - inicioMs)
+  const comun = new Map((item.superposiciones ?? []).map(coincidencia => [coincidencia.id, coincidencia]))
+  return {
+    inicioMs,
+    finMs,
+    anioInicio: new Date(inicioMs).getUTCFullYear(),
+    anioFin: new Date(finMs).getUTCFullYear(),
+    filas: grupo.map(otro => ({
+      id: otro.id,
+      nombre: otro.nombre,
+      region: otro.region ?? regionDeTeatro(otro.teatro),
+      propio: otro.id === item.id,
+      inicioPct: ((otro.inicioMs - inicioMs) / rango) * 100,
+      anchoPct: Math.max(0.5, ((otro.finMs - otro.inicioMs) / rango) * 100),
+      coincidencia: comun.get(otro.id) ?? null,
+    })),
   }
 }

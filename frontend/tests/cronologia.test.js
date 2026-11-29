@@ -197,3 +197,142 @@ test('render de Cronologia muestra el título, todos los conflictos del catálog
     assert.ok(html.includes(`Fin ${conflicto.nombre_conflicto}`), `Falta fin en secuencia: ${conflicto.nombre_conflicto}`)
   }
 })
+
+// --- Rediseño: regiones, épocas, simultaneidad, barras cortas y secuencia por década ---
+
+const {
+  REGIONES, EPOCAS, regionDeTeatro, epocaDeFecha, serieSimultaneidad, maximoSimultaneidad, maximoMismoDia,
+  dimensionesBarra, duracionResumida, etiquetaCabe, agruparSecuenciaPorDecada, miniCronologia,
+  ANCHO_MINIMO_CORTA_PX,
+} = await import('../src/utils/cronologia.js')
+
+const porNombre = (items, nombre) => items.find(item => item.nombre === nombre)
+
+test('regionDeTeatro clasifica por palabras clave: Europa, Asia y Pacífico, Medio Oriente, América y Global', () => {
+  assert.equal(regionDeTeatro('España').nombre, 'Europa')
+  assert.equal(regionDeTeatro('China y Asia Oriental').nombre, 'Asia y Pacífico')
+  assert.equal(regionDeTeatro('Península de Corea').nombre, 'Asia y Pacífico')
+  assert.equal(regionDeTeatro('Egipto, península del Sinaí y canal de Suez').nombre, 'Medio Oriente y norte de África')
+  assert.equal(regionDeTeatro('Kuwait, Irak, Arabia Saudita y golfo Pérsico').nombre, 'Medio Oriente y norte de África')
+  assert.equal(regionDeTeatro('Islas Malvinas y Atlántico Sur').nombre, 'América')
+  // Varias regiones o ninguna: Global / varias.
+  assert.equal(regionDeTeatro('Europa, África, Asia y el Pacífico').nombre, 'Global / varias')
+  assert.equal(regionDeTeatro('Europa, Oriente Medio y África').nombre, 'Global / varias')
+  assert.equal(regionDeTeatro('').nombre, 'Global / varias')
+  assert.equal(regionDeTeatro(undefined).nombre, 'Global / varias')
+  assert.deepEqual(REGIONES.map(region => region.nombre), ['Europa', 'Asia y Pacífico', 'Medio Oriente y norte de África', 'América', 'Global / varias'])
+  for (const region of REGIONES) assert.match(region.color, /^#[0-9a-f]{6}$/i)
+})
+
+test('serie de simultaneidad año a año con el catálogo: 1950 tiene Corea e Indochina y el máximo es 3 en 1939', () => {
+  const { items, escala, serie, maximo, maximoDia } = prepararCronologia(conflicts)
+  assert.equal(serie.length, escala.anioFin - escala.anioInicio)
+  assert.equal(serie[0].anio, 1910)
+  assert.equal(serie.at(-1).anio, 1999)
+  const anio1950 = serie.find(punto => punto.anio === 1950)
+  assert.equal(anio1950.cantidad, 2)
+  assert.deepEqual([...anio1950.nombres].sort(), ['Guerra de Corea', 'Primera Guerra de Indochina'])
+  assert.equal(serie.find(punto => punto.anio === 1925).cantidad, 0)
+  assert.deepEqual(maximo, { cantidad: 3, anio: 1939 })
+  assert.deepEqual(maximoSimultaneidad(serieSimultaneidad(items, escala)), maximo)
+  // El mismo día nunca hubo 3: la Guerra Civil terminó antes de que empezara la Segunda Guerra Mundial.
+  assert.equal(maximoDia.cantidad, 2)
+  assert.equal(formatearFechaCortaUtc(new Date(maximoDia.desdeMs)), '7 jul 1937')
+  assert.deepEqual(maximoMismoDia([]), { cantidad: 0, desdeMs: null })
+})
+
+test('epocaDeFecha devuelve la época de cada fecha o null fuera de ellas', () => {
+  assert.equal(epocaDeFecha('1916-07-01').nombre, 'Primera Guerra Mundial')
+  assert.equal(epocaDeFecha('1925-01-01').nombre, 'Entreguerras')
+  assert.equal(epocaDeFecha('1939-09-01').nombre, 'Segunda Guerra Mundial')
+  assert.equal(epocaDeFecha('1939-08-31').nombre, 'Entreguerras')
+  assert.equal(epocaDeFecha('1962-10-22').nombre, 'Guerra Fría')
+  assert.equal(epocaDeFecha('1946-06-01'), null)
+  assert.equal(epocaDeFecha('1995-01-01'), null)
+  assert.equal(epocaDeFecha('fecha-mala'), null)
+  assert.deepEqual(EPOCAS.map(epoca => `${epoca.nombre} ${epoca.anios}`), ['Primera Guerra Mundial 1914–1918', 'Entreguerras 1918–1939', 'Segunda Guerra Mundial 1939–1945', 'Guerra Fría 1947–1991'])
+})
+
+test('las guerras de menos de 60 días tienen ancho mínimo de 10 px; las demás, su proporción con un mínimo menor', () => {
+  const { items, escala } = prepararCronologia(conflicts)
+  for (const nombre of ['Crisis de Suez', 'Guerra de los Seis Días']) {
+    const barra = dimensionesBarra(porNombre(items, nombre), escala)
+    assert.equal(barra.corta, true, nombre)
+    assert.equal(barra.minimoPx, ANCHO_MINIMO_CORTA_PX)
+    assert.ok(barra.anchoPct < 0.1, `${nombre} es casi invisible sin el mínimo`)
+  }
+  const sgm = dimensionesBarra(porNombre(items, 'Segunda Guerra Mundial'), escala)
+  assert.equal(sgm.corta, false)
+  assert.ok(sgm.minimoPx < ANCHO_MINIMO_CORTA_PX)
+  assert.ok(sgm.anchoPct > 6 && sgm.anchoPct < 7)
+  assert.equal(dimensionesBarra(porNombre(items, 'Guerra de las Malvinas'), escala).corta, false, '73 días no es una guerra corta')
+
+  assert.equal(duracionResumida(porNombre(items, 'Primera Guerra Mundial').duracion), '4 años y 3 meses')
+  assert.equal(duracionResumida(porNombre(items, 'Crisis de Suez').duracion), '9 días')
+  assert.equal(duracionResumida(porNombre(items, 'Guerra de las Malvinas').duracion), '2 meses y 12 días')
+  assert.equal(etiquetaCabe(60, '6 años'), true)
+  assert.equal(etiquetaCabe(50, '6 años'), false)
+})
+
+test('la secuencia se agrupa por década y su texto no repite Inicio ni Fin', () => {
+  const grupos = agruparSecuenciaPorDecada(construirSecuenciaEventos(conflicts))
+  assert.deepEqual(grupos.map(grupo => grupo.titulo), ['Década de 1910', 'Década de 1930', 'Década de 1940', 'Década de 1950', 'Década de 1960', 'Década de 1970', 'Década de 1980', 'Década de 1990'])
+  assert.equal(grupos.reduce((total, grupo) => total + grupo.eventos.length, 0), conflicts.length * 2)
+  for (const evento of grupos.flatMap(grupo => grupo.eventos)) {
+    assert.ok(!/^(Inicio|Fin)\b/.test(evento.texto), evento.texto)
+    assert.equal(evento.texto, evento.nombre)
+    assert.equal(evento.icono, evento.tipo === 'inicio' ? '●' : '◆')
+    if (evento.tipo === 'fin') assert.ok(evento.detalle, `${evento.nombre} lleva su duración`)
+    else assert.equal(evento.detalle, null)
+  }
+  const anios50 = grupos.find(grupo => grupo.decada === 1950)
+  assert.deepEqual(anios50.eventos.map(evento => `${evento.icono} ${evento.texto}`), [
+    '● Guerra de Corea', '◆ Guerra de Corea', '◆ Primera Guerra de Indochina', '● Guerra de Vietnam', '● Crisis de Suez', '◆ Crisis de Suez',
+  ])
+  assert.equal(anios50.eventos.find(evento => evento.tipo === 'fin' && evento.nombre === 'Crisis de Suez').detalle, '9 días')
+})
+
+test('miniCronologia alinea un conflicto con los que se superpusieron y sus días en común', () => {
+  const { items } = prepararCronologia(conflicts)
+  const corea = porNombre(items, 'Guerra de Corea')
+  const mini = miniCronologia(corea, items)
+  assert.deepEqual(mini.filas.map(fila => fila.nombre), ['Primera Guerra de Indochina', 'Guerra de Corea'])
+  assert.equal(mini.filas.find(fila => fila.propio).nombre, 'Guerra de Corea')
+  assert.equal(mini.filas[0].coincidencia.textoDias, '1128 días')
+  assert.equal(mini.filas[0].inicioPct, 0)
+  assert.ok(Math.abs(mini.filas[0].anchoPct - 100) < 0.001, 'Indochina abarca toda la mini escala')
+  assert.equal(mini.anioInicio, 1946)
+  assert.equal(mini.anioFin, 1954)
+})
+
+test('render: una fila por conflicto con su nombre completo, leyenda de regiones, 4 épocas y gráfico de simultaneidad', async () => {
+  const { default: Cronologia } = await viteServer.ssrLoadModule('/src/pages/Cronologia.jsx')
+  const html = renderToStaticMarkup(createElement(Cronologia, { navigate: () => {}, mode: 'demo', conflicts, weapons, countries }))
+  const filas = [...html.matchAll(/<button[^>]*data-fila="[^"]+"[^>]*>/g)]
+  assert.equal(filas.length, 12)
+  assert.equal([...html.matchAll(/data-tarjeta="/g)].length, 12, 'una tarjeta por conflicto para el celular')
+  for (const conflicto of conflicts) {
+    assert.match(html, new RegExp(`<span class="block font-heading[^"]*">${conflicto.nombre_conflicto}</span>`), conflicto.nombre_conflicto)
+  }
+  assert.ok(!html.includes('…'), 'ningún nombre se corta con puntos suspensivos')
+  assert.match(html, /aria-label="Leyenda de regiones"/)
+  for (const region of REGIONES) assert.ok(html.includes(region.nombre), region.nombre)
+  for (const epoca of EPOCAS) assert.ok(html.includes(`title="${epoca.nombre} (${epoca.anios})"`), epoca.nombre)
+  assert.match(html, /data-grafico="simultaneidad"/)
+  assert.ok(html.includes('aria-label="Guerras activas por año: máximo 3 en 1939"'))
+  assert.ok(html.includes('Máximo: <strong class="text-primary">3 activas en 1939</strong>'))
+  // Suez y los Seis Días se dibujan con el ancho mínimo de 10 px.
+  for (const nombre of ['Crisis de Suez', 'Guerra de los Seis Días']) {
+    const id = conflicts.find(conflicto => conflicto.nombre_conflicto === nombre)._id
+    assert.match(html, new RegExp(`data-barra="${id}"[^>]*style="[^"]*width:max\\(10px`), nombre)
+  }
+  // Control pegado al gráfico: reproducir, año, guerras activas, range y velocidad.
+  assert.match(html, /<input type="range" min="1914" max="1991"/)
+  assert.ok(html.includes('1 guerra activa'))
+  assert.match(html, /aria-label="Velocidad de reproducción"/)
+  // Ya no hay miniaturas flotantes ni puntos sueltos sobre el eje.
+  assert.ok(!html.includes('Seleccionar miniatura'))
+  // Secuencia: la imagen del detalle aclara que es un arma del catálogo.
+  assert.ok(html.includes('Arma asociada en el catálogo'))
+  assert.ok(html.includes('Década de 1910'))
+})
