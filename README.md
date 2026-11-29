@@ -1,6 +1,6 @@
 # Synapse-Militaria
 
-Enciclopedia de armamento histórico con React, Vite y Tailwind CSS. El frontend utiliza una API de Express y MongoDB o los datos locales de presentación.
+Enciclopedia de armamento histórico con React, Vite y Tailwind CSS. El frontend utiliza una API de Express con MongoDB para el catálogo y PostgreSQL (Neon) para las cuentas, o los datos locales de presentación.
 
 ## Funcionalidades del frontend
 
@@ -27,6 +27,123 @@ La navegación utiliza las rutas `/`, `/enciclopedia`, `/consultas`, `/cronologi
 El menú principal adapta sus opciones según el rol de la sesión: sin sesión muestra **Iniciar sesión**; con sesión muestra el nombre y rol (`nombre · rol`) junto a **Cerrar sesión**, y habilita **Panel Admin** únicamente para cuentas con rol `Administrador` o `Administrador General`.
 
 La pestaña Referencias edita las fuentes embebidas en las armas o los conflictos. La marca de fuente revisada se selecciona manualmente; no existe una verificación automática de su contenido.
+
+## Arquitectura en la nube
+
+La página y la API se publican juntas en Vercel. La API guarda el catálogo en MongoDB Atlas y las cuentas en Neon (PostgreSQL), envía correos con Brevo y firma las subidas de imágenes a Cloudinary. Los scripts de mantenimiento se ejecutan a mano desde el equipo del desarrollador.
+
+```mermaid
+flowchart LR
+  navegador["Navegador<br/>React + Vite"]
+
+  subgraph vercel["Vercel"]
+    estatico["Frontend estático<br/>frontend/dist"]
+    funcion["Función serverless /api<br/>api/index.js + Express"]
+  end
+
+  atlas[("MongoDB Atlas<br/>catálogo")]
+  neon[("Neon PostgreSQL<br/>cuentas, roles y tokens<br/>de recuperación")]
+  brevo["Brevo<br/>correos"]
+  cloudinary["Cloudinary<br/>imágenes del catálogo"]
+  flagcdn["flagcdn.com<br/>banderas"]
+  equipo["Equipo del desarrollador<br/>seed, respaldo y migraciones"]
+
+  navegador -->|"páginas, JS y CSS"| estatico
+  navegador -->|"fetch /api con JWT"| funcion
+  funcion -->|"Mongoose"| atlas
+  funcion -->|"pg con SSL"| neon
+  funcion -->|"API HTTP de correos"| brevo
+  funcion -.->|"firma la subida en el servidor"| cloudinary
+  navegador -->|"sube la imagen con la firma"| cloudinary
+  navegador -->|"pide las banderas"| flagcdn
+  equipo -->|"MONGO_URI"| atlas
+  equipo -->|"NEON_URI"| neon
+```
+
+La flecha punteada indica que la API no se conecta a Cloudinary: calcula la firma con `CLOUDINARY_API_SECRET` y el navegador envía el archivo directamente a Cloudinary (ver [Subir imágenes a Cloudinary](#subir-imágenes-a-cloudinary)). Las 18 fotografías de la ampliación se cargan desde Wikimedia Commons (ver [Datos, sesión y simulaciones](#datos-sesión-y-simulaciones)).
+
+| Servicio | Para qué se usa | Qué guarda o hace | Variables de entorno |
+| --- | --- | --- | --- |
+| Vercel | Publicar la página y la API | Publica `frontend/dist` (build de Vite) y ejecuta `api/index.js` como función serverless: conecta MongoDB una vez por instancia y entrega cada petición a Express (`backend/app.js`). `vercel.json` envía `/api/*` a la función, el resto a `index.html` y agrega cabeceras de seguridad. | `JWT_SECRET`, `FRONTEND_ORIGINS` (opcional); en el build, `VITE_API_URL` y `VITE_API_TIMEOUT_MS` (opcionales). Las variables de los otros servicios también se configuran en Vercel ([Desplegar en Vercel](#desplegar-en-vercel)). |
+| MongoDB Atlas | Catálogo documental | Colecciones `Armas`, `Paises_Facciones`, `Eventos_Conflictos` y `Migraciones_Catalogo` (registro de las migraciones del seed y de `migrar:historia`). Quedan dos colecciones antiguas: `Administradores`, que solo lee `migrar:admin`, y `Sesiones`, que ya no usa ningún código. | `MONGO_URI` |
+| Neon (PostgreSQL) | Cuentas y autenticación | Tablas `roles`, `usuarios`, `recuperaciones_password` y `favoritos` (preparada; todavía no la usa ninguna ruta). Ver [Cuentas y roles](#cuentas-y-roles). | `NEON_URI` |
+| Cloudinary | Imágenes subidas desde el panel | Guarda los archivos y los entrega desde `res.cloudinary.com`. La API solo firma la subida (`POST /api/multimedia/firma`); `migrar:imagenes` sube las fotos que ya estaban en las fichas. | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` |
+| Brevo | Correos transaccionales | Envía, por su API HTTP, el enlace de recuperación, la bienvenida al registrarse y el aviso de contraseña cambiada. Ver [Correos con Brevo](#correos-con-brevo). | `BREVO_API_KEY`, `CORREO_REMITENTE`, `URL_PUBLICA` |
+| flagcdn.com | Banderas del mapa | El navegador carga las banderas de los pines y de los expedientes; si una no carga, se muestra el código del país. | Ninguna |
+
+### Por qué dos bases de datos
+
+El catálogo es documental: cada ficha de `Armas` incluye sus eventos, su multimedia y sus referencias, y cada país de `Paises_Facciones` guarda su historia y su papel en los conflictos con referencias a `Eventos_Conflictos` (ver [Historia de los países](#historia-de-los-países-paises_facciones)). MongoDB lee una ficha completa en una sola consulta y admite fichas con campos distintos. Las cuentas, en cambio, necesitan relaciones y reglas estrictas: `usuarios` referencia a `roles`, el correo es `UNIQUE`, `recuperaciones_password` y `favoritos` se borran con `ON DELETE CASCADE` cuando se elimina una cuenta, y los cambios de contraseña o de rol se hacen en transacciones. PostgreSQL garantiza esas restricciones en la propia base.
+
+### Recorrido de una petición
+
+**a) Un administrador edita un arma**
+
+1. El panel envía `PUT /api/armas/:id` con `Authorization: Bearer <token>`.
+2. En Vercel, `api/index.js` asegura la conexión a MongoDB y pasa la petición a Express.
+3. `auth.autenticar` verifica la firma y la vigencia del JWT y consulta en Neon que la cuenta siga activa, junto con su rol (`usuarios` unida a `roles`).
+4. `requerirRol('Administrador General', 'Administrador')` responde `403` si el rol no corresponde, y `validarId` revisa el identificador.
+5. `updateArma` abre una transacción de MongoDB. Dentro de ella actualiza y valida la ficha, copia los datos del país y de cada conflicto, y actualiza `armas_involucradas` en `Eventos_Conflictos`.
+6. La API responde con la ficha guardada. Si algo falla, la transacción no deja cambios a medias.
+
+**b) Una persona pide recuperar su contraseña**
+
+1. El modal «¿Olvidó su contraseña?» envía `POST /api/auth/recuperar` con el correo; esta ruta tiene su propio límite de intentos.
+2. Si la cuenta existe y está activa, la API invalida los tokens pendientes y genera uno nuevo. En `recuperaciones_password` de Neon guarda solo su hash SHA-256, con vencimiento a 30 minutos.
+3. Brevo envía el enlace `URL_PUBLICA/restablecer?token=…`. La respuesta es la misma exista o no el correo.
+4. La página `/restablecer` quita el token de la barra de direcciones y envía `POST /api/auth/restablecer` con la nueva contraseña.
+5. En una transacción de Neon se actualiza `password_hash` y se marcan como usados ese token y los demás pendientes.
+6. Brevo envía el aviso de contraseña cambiada, y la persona inicia sesión con la contraseña nueva.
+
+### Estructura del proyecto
+
+```text
+api/                  Entrada serverless de Vercel (index.js): conecta MongoDB y entrega la petición a Express.
+backend/
+  app.js              Rutas de la API, CORS y manejo de errores.
+  neon.js             Pool de PostgreSQL (Neon) con SSL.
+  seed.js             Carga inicial del catálogo y de la primera cuenta.
+  config/             Conexión a MongoDB (database.js) y firma y verificación de JWT (jwt.js).
+  controllers/        Lógica de cada ruta: catálogo y autenticación, cuentas, registro, recuperación y firma de Cloudinary.
+  middleware/         Límite de intentos (loginLimiter.js) y control de roles (requerirRol.js).
+  models/             Esquemas de Mongoose de Armas, Paises_Facciones y Eventos_Conflictos (armaModel.js).
+  services/           Envío de correos por la API de Brevo y sus plantillas.
+  utils/              Validación de cuentas, contraseñas con scrypt y firma de Cloudinary.
+  scripts/            Tareas manuales: respaldo y migraciones.
+  tests/              Pruebas del backend con node:test y bases simuladas.
+database/             schema.sql de PostgreSQL, que se aplica a mano en Neon.
+frontend/
+  src/pages/          Una página por vista: Inicio, Enciclopedia, Consultas, Mapa, Cronología, Panel, cuenta…
+  src/components/     Piezas compartidas: menú, ventana modal y mapa.
+  src/services/       Llamadas a la API, CSV, reportes, Cloudinary y cuentas.
+  src/utils/          Rutas (recovery.js) y cálculos del mapa y la cronología.
+  src/data/           Catálogo local del modo demostración y del seed (mockData.js, historiaPaises.js).
+  tests/              Pruebas del frontend.
+vercel.json           Build, reescrituras de /api y de la SPA, y cabeceras de seguridad.
+```
+
+Para agregar una función:
+- **API:** la ruta va en `backend/app.js`, con `auth.autenticar` y `requerirRol` si es protegida. La lógica va en `backend/controllers/` y sus pruebas en `backend/tests/`.
+- **Página:** la página va en `frontend/src/pages/`. Su ruta se agrega en `resolvePage` y `pageUrl` de `frontend/src/utils/recovery.js`, y la página se muestra desde `frontend/src/App.jsx`.
+
+### Comandos
+
+Los de la raíz se ejecutan desde la carpeta principal y los de `frontend/` desde esa carpeta. En PowerShell se usa `npm.cmd` en lugar de `npm`.
+
+| Comando | Dónde | Qué hace | Bases de datos |
+| --- | --- | --- | --- |
+| `npm start` | Raíz | Inicia la API local en `PORT` (3000 por defecto). | Lee y escribe según las peticiones: MongoDB de `MONGO_URI` (sin ella, el MongoDB local) y Neon. |
+| `npm test` | Raíz | Pruebas del backend con modelos y bases simulados. | No se conecta a ninguna base. |
+| `npm run seed` | Raíz | Carga el catálogo inicial sin pisar los datos existentes y crea la primera cuenta si se definen `ADMIN_EMAIL` y `ADMIN_PASSWORD`. | Escribe en MongoDB y en Neon. |
+| `npm run seed -- --check` | Raíz | Valida los datos iniciales y sus relaciones. | No escribe ni se conecta a MongoDB. Al cargarse, `neon.js` solo comprueba la conexión a Neon con `SELECT 1` si hay `NEON_URI`. |
+| `npm run respaldo` | Raíz | Copia todas las colecciones y tablas en `backups/` ([Respaldos](#respaldos)). | Solo lee MongoDB y Neon. |
+| `npm run migrar:admin` | Raíz | Copia las cuentas de la colección antigua `Administradores` a la tabla `usuarios`. No tiene modo de prueba. | Lee MongoDB y escribe en Neon (las cuentas con el mismo correo no se tocan). |
+| `npm run migrar:imagenes` | Raíz | Sube a Cloudinary las fotos de las fichas ([Migrar las imágenes](#migrar-las-imágenes-de-las-fichas-existentes)). | Sin `--aplicar`, solo lee MongoDB. Con `--aplicar`, respalda, sube a Cloudinary y escribe las URLs nuevas en MongoDB. |
+| `npm run migrar:historia` | Raíz | Agrega la historia, el papel en los conflictos y las fuentes a los países ([Historia de los países](#historia-de-los-países-paises_facciones)). | Sin `--aplicar`, solo lee MongoDB. Con `--aplicar`, respalda y escribe en `Paises_Facciones` y `Migraciones_Catalogo`. |
+| `npm run dev` | `frontend/` | Servidor de desarrollo de Vite en `http://localhost:5173`. | Ninguna directa: usa la API de `VITE_API_URL` o `http://localhost:3000/api`. |
+| `npm run build` | `frontend/` | Genera `frontend/dist`, lo mismo que publica Vercel. | Ninguna. |
+| `npm run lint` | `frontend/` | Revisa el código con ESLint. | Ninguna. |
+| `npm test` | `frontend/` | Pruebas del frontend con los datos locales. | Ninguna. |
 
 ## Exportación
 
@@ -111,7 +228,7 @@ El modo demostración sigue usando las fotos locales y las URLs originales. La a
 
 ### Inicio de sesión con JWT
 
-El inicio de sesión (`POST /api/auth/login`) busca la cuenta activa (`cuenta_activa = true`) en la tabla `usuarios` de PostgreSQL (Neon) mediante un `JOIN` con `roles`, compara la clave con `scrypt` (`timingSafeEqual`), actualiza `ultimo_acceso` y entrega un JWT. El frontend lo guarda solo en memoria y lo envía en cada solicitud protegida como `Authorization: Bearer <token>`. En cada ruta protegida, la API verifica la firma y vigencia del token y vuelve a consultar en PostgreSQL que la cuenta siga activa; `auth.autenticar` no revisa el rol. En las rutas que exigen un rol, `requerirRol` lo comprueba a continuación y responde 403 si la cuenta no lo tiene. Las colecciones `Administradores` y `Sesiones` de MongoDB ya no las usa el login; solo se leen en `npm.cmd run migrar:admin` para bases antiguas.
+El inicio de sesión (`POST /api/auth/login`) busca la cuenta activa (`cuenta_activa = true`) en la tabla `usuarios` de PostgreSQL (Neon) mediante un `JOIN` con `roles`, compara la clave con `scrypt` (`timingSafeEqual`), actualiza `ultimo_acceso` y entrega un JWT. El frontend lo guarda solo en memoria y lo envía en cada solicitud protegida como `Authorization: Bearer <token>`. En cada ruta protegida, la API verifica la firma y vigencia del token y vuelve a consultar en PostgreSQL que la cuenta siga activa; `auth.autenticar` no revisa el rol. En las rutas que exigen un rol, `requerirRol` lo comprueba a continuación y responde 403 si la cuenta no lo tiene. Las colecciones `Administradores` y `Sesiones` de MongoDB ya no las usa el login: `npm.cmd run migrar:admin` solo lee `Administradores` para bases antiguas, y `Sesiones` ya no la usa ningún código.
 
 | Ruta | Autenticación | Rol requerido | Descripción |
 | --- | --- | --- | --- |
@@ -414,6 +531,8 @@ El servicio `respaldos` de `compose.yaml` (`docker compose up -d respaldos`) sol
 Desde `frontend/`: `npm.cmd test`, `npm.cmd run lint` y `npm.cmd run build`.
 
 Las pruebas del frontend comprueban los datos, relaciones, fotografías locales, CSV, pantallas, reportes, filtros por años, categoría y conflicto, y los datos y el panel del mapa. Las del backend comprueban modelos, autenticación, sincronización, ampliación del seed y el contrato HTTP del reporte con modelos simulados. También cubren los respaldos (con bases simuladas y carpetas temporales), la recuperación de contraseña con Brevo simulado y la firma de Cloudinary, sin llamar a servicios reales.
+
+También hay pruebas de las cuentas (registro, `/api/usuarios`, cambio de contraseña y la página de cuenta), de los correos de bienvenida y de contraseña cambiada, del mapa y sus expedientes, de la historia de los países (modelo, API y `migrar:historia`) y de la cronología.
 
 Desde la raíz: `npm.cmd test` comprueba la lógica del backend con modelos simulados y `npm.cmd run seed -- --check` valida los datos iniciales sin conectarse a MongoDB.
 
