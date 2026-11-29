@@ -31,6 +31,7 @@ export function resolvePage(pathname, search = '') {
   if (pathname === '/registro') return { view: 'register' }
   if (pathname === '/restablecer') return { view: 'reset', token: readResetToken(search) }
   if (pathname === '/cuenta') return { view: 'account' }
+  if (pathname === '/cronologia') return { view: 'timeline' }
   if (pathname === '/admin') return { view: 'admin' }
   return { view: 'not-found' }
 }
@@ -42,6 +43,7 @@ export function pageUrl(page) {
   if (page.view === 'register') return '/registro'
   if (page.view === 'reset') return '/restablecer'
   if (page.view === 'account') return '/cuenta'
+  if (page.view === 'timeline') return '/cronologia'
   if (page.view === 'admin') return '/admin'
   if (page.view === 'queries') return '/consultas'
   if (page.view === 'map') return page.codigo ? `/mapa/${encodeURIComponent(String(page.codigo).toLowerCase())}` : '/mapa'
