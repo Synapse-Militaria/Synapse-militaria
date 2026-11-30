@@ -186,7 +186,6 @@ async function eliminar(req, res) {
   }
 
   const fila = await ejecutarEnTransaccion(async client => {
-    // Sus favoritos se borran solos en PostgreSQL por el ON DELETE CASCADE de favoritos(usuario_id).
     const resultado = await consultar(SQL_ELIMINAR, [id], client);
     if (!resultado.rows.length) await verificarCuentaNoModificada(id, client);
     return resultado.rows[0];

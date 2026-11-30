@@ -22,14 +22,6 @@ CREATE TABLE IF NOT EXISTS usuarios (
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS cuenta_activa BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS ultimo_acceso TIMESTAMPTZ;
 
-CREATE TABLE IF NOT EXISTS favoritos (
-  id SERIAL PRIMARY KEY,
-  usuario_id INT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  arma_id TEXT NOT NULL,          -- el _id del arma en MongoDB
-  creado_en TIMESTAMPTZ DEFAULT now(),
-  UNIQUE (usuario_id, arma_id)
-);
-
 -- Roles iniciales para administradores y usuarios
 INSERT INTO roles (nombre) VALUES
   ('Administrador General'),
@@ -37,9 +29,8 @@ INSERT INTO roles (nombre) VALUES
   ('Usuario')
 ON CONFLICT (nombre) DO NOTHING;
 
--- Índices para optimizar búsquedas por email y favoritos
+-- Índice para optimizar búsquedas por email
 CREATE INDEX IF NOT EXISTS idx_usuarios_email ON usuarios(email);
-CREATE INDEX IF NOT EXISTS idx_favoritos_usuario ON favoritos(usuario_id);
 
 -- Tokens de recuperación de contraseña (de un solo uso y con expiración)
 CREATE TABLE IF NOT EXISTS recuperaciones_password (

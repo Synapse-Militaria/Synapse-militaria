@@ -51,7 +51,7 @@ function simularNeon({ fallarEn } = {}) {
   const tablas = {
     roles: [{ id: 1, nombre: 'Administrador General' }, { id: 3, nombre: 'Usuario' }],
     usuarios: [{ id: 1, nombre: 'General', email: EMAIL, password_hash: HASH, rol_id: 1, cuenta_activa: true, ultimo_acceso: null, creado_en: new Date('2026-11-01T10:00:00Z') }],
-    favoritos: [],
+    recuperaciones_password: [],
     'tabla "rara"': [{ codigo: 'x' }],
   };
   const consultas = [];
@@ -62,8 +62,8 @@ function simularNeon({ fallarEn } = {}) {
       if (fallarEn && sql.includes(fallarEn)) throw new Error('connect ECONNREFUSED host-simulado.example.net:5432');
       if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [] };
       if (sql.includes("table_type = 'BASE TABLE'")) return { rows: Object.keys(tablas).sort().map(table_name => ({ table_name })) };
-      if (sql.includes("constraint_type = 'PRIMARY KEY'")) return { rows: ['favoritos', 'roles', 'usuarios'].map(table_name => ({ table_name, column_name: 'id' })) };
-      if (sql.includes('DISTINCT ON (table_name)')) return { rows: [...['favoritos', 'roles', 'usuarios'].map(table_name => ({ table_name, column_name: 'id' })), { table_name: 'tabla "rara"', column_name: 'codigo' }] };
+      if (sql.includes("constraint_type = 'PRIMARY KEY'")) return { rows: ['recuperaciones_password', 'roles', 'usuarios'].map(table_name => ({ table_name, column_name: 'id' })) };
+      if (sql.includes('DISTINCT ON (table_name)')) return { rows: [...['recuperaciones_password', 'roles', 'usuarios'].map(table_name => ({ table_name, column_name: 'id' })), { table_name: 'tabla "rara"', column_name: 'codigo' }] };
       const tabla = sql.match(/^SELECT \* FROM "((?:[^"]|"")+)"/)?.[1].replaceAll('""', '"');
       if (tabla in tablas) return { rows: structuredClone(tablas[tabla]) };
       throw new Error(`Consulta no esperada en la prueba: ${sql}`);
@@ -86,14 +86,14 @@ test('crea la carpeta con mongodb/, postgres/, schema.sql y resumen.json con las
   assert.deepEqual(await entradas(base), [nombre]);
   assert.deepEqual(await entradas(carpeta), ['mongodb', 'postgres', 'resumen.json', 'schema.sql']);
   assert.deepEqual(await entradas(path.join(carpeta, 'mongodb')), ['Armas.json', 'Eventos_Conflictos.json', 'Paises_Facciones.json']);
-  assert.deepEqual(await entradas(path.join(carpeta, 'postgres')), ['favoritos.json', 'roles.json', 'tabla _22rara_22.json', 'usuarios.json'].map(n => n.replace(' ', '_20')));
+  assert.deepEqual(await entradas(path.join(carpeta, 'postgres')), ['recuperaciones_password.json', 'roles.json', 'tabla _22rara_22.json', 'usuarios.json'].map(n => n.replace(' ', '_20')));
   assert.deepEqual(leidas.sort(), ['Armas', 'Eventos_Conflictos', 'Paises_Facciones'], 'no lee vistas ni colecciones system.*');
   assert.equal(fs.readFileSync(path.join(carpeta, 'schema.sql'), 'utf8'), fs.readFileSync(path.join(__dirname, '..', '..', 'database', 'schema.sql'), 'utf8'));
 
   assert.deepEqual(leerJson(path.join(carpeta, 'resumen.json')), resumen);
   assert.equal(resumen.fecha, FECHA.toISOString());
   assert.deepEqual(resumen.mongodb, { base: 'synapse-militaria', colecciones: { Armas: 2, Eventos_Conflictos: 0, Paises_Facciones: 1 }, total_documentos: 3 });
-  assert.deepEqual(resumen.postgresql, { tablas: { favoritos: 0, roles: 2, 'tabla "rara"': 1, usuarios: 1 }, total_filas: 4 });
+  assert.deepEqual(resumen.postgresql, { tablas: { recuperaciones_password: 0, roles: 2, 'tabla "rara"': 1, usuarios: 1 }, total_filas: 4 });
   assert.equal(leerJson(path.join(carpeta, 'postgres', 'roles.json')).length, 2);
 
   // Nombres entre comillas dobles (con escape) y orden estable por la clave primaria o la primera columna.

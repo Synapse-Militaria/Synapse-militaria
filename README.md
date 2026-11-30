@@ -66,14 +66,14 @@ La flecha punteada indica que la API no se conecta a Cloudinary: calcula la firm
 | --- | --- | --- | --- |
 | Vercel | Publicar la página y la API | Publica `frontend/dist` (build de Vite) y ejecuta `api/index.js` como función serverless: conecta MongoDB una vez por instancia y entrega cada petición a Express (`backend/app.js`). `vercel.json` envía `/api/*` a la función, el resto a `index.html` y agrega cabeceras de seguridad. | `JWT_SECRET`, `FRONTEND_ORIGINS` (opcional); en el build, `VITE_API_URL` y `VITE_API_TIMEOUT_MS` (opcionales). Las variables de los otros servicios también se configuran en Vercel ([Desplegar en Vercel](#desplegar-en-vercel)). |
 | MongoDB Atlas | Catálogo documental | Colecciones `Armas`, `Paises_Facciones`, `Eventos_Conflictos` y `Migraciones_Catalogo` (registro de las migraciones del seed y de `migrar:historia`). Las colecciones antiguas `Administradores` y `Sesiones` se eliminaron el 29-11-2026; las cuentas están solo en Neon. | `MONGO_URI` |
-| Neon (PostgreSQL) | Cuentas y autenticación | Tablas `roles`, `usuarios`, `recuperaciones_password` y `favoritos` (preparada; todavía no la usa ninguna ruta). Ver [Cuentas y roles](#cuentas-y-roles). | `NEON_URI` |
+| Neon (PostgreSQL) | Cuentas y autenticación | Tablas `roles`, `usuarios` y `recuperaciones_password`. Ver [Cuentas y roles](#cuentas-y-roles). | `NEON_URI` |
 | Cloudinary | Imágenes subidas desde el panel | Guarda los archivos y los entrega desde `res.cloudinary.com`. La API solo firma la subida (`POST /api/multimedia/firma`); `migrar:imagenes` sube las fotos que ya estaban en las fichas. | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` |
 | Brevo | Correos transaccionales | Envía, por su API HTTP, el enlace de recuperación, la bienvenida al registrarse y el aviso de contraseña cambiada. Ver [Correos con Brevo](#correos-con-brevo). | `BREVO_API_KEY`, `CORREO_REMITENTE`, `URL_PUBLICA` |
 | flagcdn.com | Banderas del mapa | El navegador carga las banderas de los pines y de los expedientes; si una no carga, se muestra el código del país. | Ninguna |
 
 ### Por qué dos bases de datos
 
-El catálogo es documental: cada ficha de `Armas` incluye sus eventos, su multimedia y sus referencias, y cada país de `Paises_Facciones` guarda su historia y su papel en los conflictos con referencias a `Eventos_Conflictos` (ver [Historia de los países](#historia-de-los-países-paises_facciones)). MongoDB lee una ficha completa en una sola consulta y admite fichas con campos distintos. Las cuentas, en cambio, necesitan relaciones y reglas estrictas: `usuarios` referencia a `roles`, el correo es `UNIQUE`, `recuperaciones_password` y `favoritos` se borran con `ON DELETE CASCADE` cuando se elimina una cuenta, y los cambios de contraseña o de rol se hacen en transacciones. PostgreSQL garantiza esas restricciones en la propia base.
+El catálogo es documental: cada ficha de `Armas` incluye sus eventos, su multimedia y sus referencias, y cada país de `Paises_Facciones` guarda su historia y su papel en los conflictos con referencias a `Eventos_Conflictos` (ver [Historia de los países](#historia-de-los-países-paises_facciones)). MongoDB lee una ficha completa en una sola consulta y admite fichas con campos distintos. Las cuentas, en cambio, necesitan relaciones y reglas estrictas: `usuarios` referencia a `roles`, el correo es `UNIQUE`, `recuperaciones_password` se borra con `ON DELETE CASCADE` cuando se elimina una cuenta, y los cambios de contraseña o de rol se hacen en transacciones. PostgreSQL garantiza esas restricciones en la propia base.
 
 ### Recorrido de una petición
 
@@ -350,8 +350,6 @@ Las tablas se crean con `database/schema.sql` (ver [Usar Neon (PostgreSQL)](#usa
 | `ultimo_acceso` | `TIMESTAMPTZ` | Se actualiza en cada login y al registrarse. |
 | `creado_en` | `TIMESTAMPTZ DEFAULT now()` | Fecha de creación; la pestaña Soldados la muestra como «Alistado». |
 
-La tabla `favoritos` referencia `usuarios(id)` con `ON DELETE CASCADE`: al eliminar una cuenta, sus favoritos se borran automáticamente.
-
 **`recuperaciones_password`** (índice `idx_recuperaciones_password_usuario` sobre `usuario_id`; referencia `usuarios(id)` con `ON DELETE CASCADE`):
 
 | Columna | Tipo | Para qué sirve |
@@ -468,7 +466,7 @@ El archivo `.env` contiene la URI con la clave y está en `.gitignore`: nunca se
 ### Usar Neon (PostgreSQL)
 
 El proyecto reparte la información entre dos motores:
-- **PostgreSQL (Neon):** guarda las cuentas (usuarios y roles), los tokens de recuperación de contraseña (`recuperaciones_password`) y la tabla `favoritos`, que está preparada.
+- **PostgreSQL (Neon):** guarda las cuentas (usuarios y roles) y los tokens de recuperación de contraseña (`recuperaciones_password`).
 - **MongoDB:** guarda el catálogo (armas, países y conflictos).
 
 1. Crear el proyecto en [Neon](https://neon.tech) y colocar su cadena de conexión en `NEON_URI` del `.env`:

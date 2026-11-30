@@ -54,7 +54,7 @@ WHERE u.id = $1
   )
 RETURNING u.id`;
 
-// Simula las tablas roles, usuarios y favoritos de database/schema.sql, incluidas UNIQUE(email), ON DELETE CASCADE y pool.connect().
+// Simula las tablas roles y usuarios de database/schema.sql, incluidos UNIQUE(email) y pool.connect().
 function simularNeon({ caidaDespuesDeAutenticar = false, falloEnModificar = false, idUsuarioComoString = false, extras = [], despuesDeAutenticar = null } = {}) {
   const roles = [{ id: 1, nombre: 'Administrador General' }, { id: 2, nombre: 'Administrador' }, { id: 3, nombre: 'Usuario' }];
   const usuarios = [
@@ -62,7 +62,6 @@ function simularNeon({ caidaDespuesDeAutenticar = false, falloEnModificar = fals
     { id: 2, nombre: 'Editor', email: 'editor@synapse-militaria.cl', password_hash: HASH_EXISTENTE, rol_id: 2, cuenta_activa: true, ultimo_acceso: new Date('2026-11-10T09:00:00Z'), creado_en: new Date('2026-11-02T10:00:00Z') },
     ...extras.map(extra => ({ ...extra })),
   ];
-  const favoritos = [{ id: 1, usuario_id: 2, arma_id: '507f1f77bcf86cd799439011' }];
   const rolDe = usuario => roles.find(rol => rol.id === usuario.rol_id).nombre;
   const inserts = [];
   const consultasCliente = [];
@@ -133,9 +132,6 @@ function simularNeon({ caidaDespuesDeAutenticar = false, falloEnModificar = fals
         return { rows: [] };
       }
       usuarios.splice(indice, 1);
-      for (let i = favoritos.length - 1; i >= 0; i -= 1) {
-        if (favoritos[i].usuario_id === id) favoritos.splice(i, 1);
-      }
       return { rows: [{ id: usuario.id }] };
     }
     throw new Error(`Consulta no esperada en la prueba: ${sql}`);
@@ -156,7 +152,7 @@ function simularNeon({ caidaDespuesDeAutenticar = false, falloEnModificar = fals
       };
     }),
   };
-  return { consulta, inserts, usuarios, favoritos, consultasCliente, releases };
+  return { consulta, inserts, usuarios, consultasCliente, releases };
 }
 
 const tokenDe = (id, rol) => firmarToken({ id, email: 'x@synapse-militaria.cl', rol }).token;
@@ -357,15 +353,14 @@ test('PATCH /api/usuarios/:id asciende una cuenta Usuario a Administrador, baja 
   assert.equal(intentoCatalogo.json.message, 'No tienes permiso para esta acción.');
 });
 
-test('DELETE /api/usuarios/:id elimina una cuenta Administrador y sus favoritos por ON DELETE CASCADE', async () => {
-  const { usuarios, favoritos } = simularNeon();
-  assert.equal(favoritos.length, 1);
+test('DELETE /api/usuarios/:id elimina una cuenta Administrador', async () => {
+  const { usuarios } = simularNeon();
+  assert.deepEqual(usuarios.map(u => u.id), [1, 2]);
 
   const eliminada = await pedir('DELETE', { ruta: '/api/usuarios/2', token: GENERAL() });
   assert.equal(eliminada.status, 200);
   assert.deepEqual(eliminada.json, { success: true, data: { id: 2 } });
   assert.deepEqual(usuarios.map(u => u.id), [1]);
-  assert.equal(favoritos.length, 0);
   sinDatosSensibles(eliminada.texto);
 });
 
